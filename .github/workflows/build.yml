@@ -1,8 +1,15 @@
 name: Build Windows app
+# Every push to main builds GH Studio and keeps the zip as a download on the
+# Actions page (for testing). Pushing a version tag such as v0.2.0 also
+# publishes a GitHub release, which the app's "Updates" check picks up and
+# offers to install on every PC running GH Studio.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -13,9 +20,20 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt pyinstaller pytest
       - run: python -m pytest -q tests
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path ghstudio/__init__.py -Pattern '__version__ = "(.*)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match __version__ $v in ghstudio/__init__.py" }
       - run: python -m PyInstaller --noconfirm --windowed --name "GH Studio" --collect-all _sounddevice_data --collect-all _soundfile_data --collect-all rtmidi main.py
       - run: Compress-Archive -Path "dist/GH Studio" -DestinationPath "GH-Studio-Windows.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: GH-Studio-Windows
           path: GH-Studio-Windows.zip
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" GH-Studio-Windows.zip --title "GH Studio ${{ github.ref_name }}" --generate-notes

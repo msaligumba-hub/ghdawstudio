@@ -17,7 +17,7 @@ CQ_HELP = (
     "<b>Using the Allen &amp; Heath CQ-18T</b><br>"
     "1. Install the <i>CQ USB Audio Driver</i> (ASIO) from Allen &amp; Heath's CQ-18T page, then restart.<br>"
     "2. Connect the CQ's <b>USB-B</b> port to this computer.<br>"
-    "3. On the CQ: <b>CONFIG &gt; DIGITAL AUDIO &gt; USB/SD</b>: Stream Mode <b>Multitrack</b>, "
+    "3. On the CQ: <b>CONFIG &gt; USB / SD</b> tab: Stream Mode <b>Multitrack</b>, "
     "and the same sample rate as here.<br>"
     "4. Here, choose <b>ASIO</b> and the Allen &amp; Heath device. The CQ-18T sends 24 channels to the computer "
     "(inputs 1-16, then the stereo pairs; the last pair is Main L/R) and takes 22 back."

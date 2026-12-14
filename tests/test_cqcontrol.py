@@ -117,3 +117,10 @@ def test_tcp_roundtrip():
     lv = [v for p, v in msgs if p == cq.level_param(src("ip1"), "Main LR")]
     assert lv[-1] == cq.db_to_value(0) and len(lv) < 10
     server.close()
+
+
+def test_soft_keys():
+    # "Soft Key #1 press 90 30 7F, release 80 30 00" from the protocol
+    assert cq.soft_key_bytes(1, True).hex(" ") == "90 30 7f"
+    assert cq.soft_key_bytes(1, False).hex(" ") == "80 30 00"
+    assert cq.soft_key_bytes(3, True).hex(" ") == "90 32 7f"

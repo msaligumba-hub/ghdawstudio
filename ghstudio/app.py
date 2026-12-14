@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QUrl
+from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QObject, Signal
 from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor, QDesktopServices, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QToolBar, QLabel, QFileDialog, QInputDialog,
                                QMessageBox, QWidget, QSizePolicy, QToolButton, QSlider, QHBoxLayout,
@@ -20,7 +20,8 @@ from .dialogs import SettingsDialog, ExportDialog
 from .engine import AudioEngine, STOPPED, PLAYING, RECORDING
 from .session import Session, SESSION_FILE
 from .timeline import Timeline
-from .livemix import LiveMixPage
+from .mixer import MixerPage
+from . import updater
 from .widgets import fmt_time, Meter
 
 APP_NAME = "GH Studio"
@@ -29,6 +30,10 @@ APP_NAME = "GH Studio"
 def default_folder() -> str:
     docs = os.path.join(os.path.expanduser("~"), "Documents")
     return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "GH Studio")
+
+
+class _UpdateBridge(QObject):
+    done = Signal(object, object, bool)
 
 
 class MainWindow(QMainWindow):
@@ -47,11 +52,11 @@ class MainWindow(QMainWindow):
 
         self.timeline = Timeline(self.engine)
         self.timeline.session_changed.connect(self._mark_dirty)
-        self.live = LiveMixPage(track_names=self._track_names)
+        self.live = MixerPage(track_names=self._track_names)
         self.timeline.session_changed.connect(self.live.update_names)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.timeline, "Record && Play")
-        self.tabs.addTab(self.live, "Live Mix (control the CQ)")
+        self.tabs.addTab(self.live, "Mixer (control the CQ)")
         self.setCentralWidget(self.tabs)
         self._build_toolbar()
         self._build_status()
@@ -63,7 +68,10 @@ class MainWindow(QMainWindow):
         self.save_timer.timeout.connect(self._autosave)
         self.save_timer.start(3000)
 
+        self._upd = _UpdateBridge()
+        self._upd.done.connect(self._update_checked)
         QTimer.singleShot(0, self._startup)
+        QTimer.singleShot(4000, lambda: self.check_updates(manual=False))
 
     # ------------------------------------------------------------ UI
     def _build_toolbar(self):
@@ -137,6 +145,7 @@ class MainWindow(QMainWindow):
         act("Export…", "Export a stereo mix (WAV/MP3) or stems", self.export, "Ctrl+E")
         act("Settings…", "Choose the mixer, sample rate and outputs", self.open_settings)
         act("Folder", "Open this session's folder", self.open_folder)
+        self.a_update = act("Updates", "Check for a newer GH Studio", lambda: self.check_updates(manual=True))
 
     def _build_status(self):
         self.status_device = QLabel()
@@ -449,6 +458,89 @@ class MainWindow(QMainWindow):
         self.a_rec.setText("■ Stop recording" if rec else "● Record")
         for a in (self.a_home, self.a_play):
             a.setEnabled(not rec)
+
+    # ------------------------------------------------------------ updates
+    def check_updates(self, manual=False):
+        if not manual:
+            last = self.qs.value("update_checked", "")
+            today = datetime.date.today().isoformat()
+            if last == today:
+                return
+            self.qs.setValue("update_checked", today)
+        else:
+            self.statusBar().showMessage("Checking for updates…", 5000)
+        updater.check_async(lambda rel, err: self._upd.done.emit(rel, err, manual))
+
+    def _update_checked(self, rel, err, manual):
+        if err is not None:
+            if manual:
+                QMessageBox.information(self, APP_NAME, f"Couldn't check for updates. Is the internet connected?\n\n{err}")
+            return
+        if rel is None or not updater.is_newer(rel.version):
+            if manual:
+                QMessageBox.information(self, APP_NAME, f"You have the newest GH Studio ({__version__}).")
+            return
+        if not manual and self.qs.value("skip_version", "") == rel.version:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Update available")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"GH Studio {rel.version} is available. You have {__version__}.")
+        if rel.notes:
+            box.setDetailedText(rel.notes)
+        can_install = updater.can_self_install() and rel.asset_url
+        install = box.addButton("Install and restart" if can_install else "Open download page", QMessageBox.AcceptRole)
+        later = box.addButton("Later", QMessageBox.RejectRole)
+        skip = box.addButton("Skip this version", QMessageBox.DestructiveRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is skip:
+            self.qs.setValue("skip_version", rel.version)
+            return
+        if clicked is not install:
+            return
+        if not can_install:
+            QDesktopServices.openUrl(QUrl(rel.page))
+            return
+        if self.engine.state == RECORDING:
+            QMessageBox.information(self, APP_NAME, "Stop recording first, then choose Updates again.")
+            return
+        self._download_and_install(rel)
+
+    def _download_and_install(self, rel):
+        from PySide6.QtWidgets import QProgressDialog
+        dlg = QProgressDialog(f"Downloading GH Studio {rel.version}…", "Cancel", 0, 100, self)
+        dlg.setWindowTitle("Update")
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        state = {"done": 0, "total": 0, "path": None, "err": None, "finished": False}
+
+        def work():
+            try:
+                state["path"] = updater.download(rel, progress=lambda d, t: state.update(done=d, total=t),
+                                                 cancel=dlg.wasCanceled)
+            except Exception as exc:
+                state["err"] = exc
+            state["finished"] = True
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+        while not state["finished"]:
+            QApplication.processEvents()
+            if state["total"]:
+                dlg.setValue(int(100 * state["done"] / state["total"]))
+            self.thread().msleep(30)
+        dlg.close()
+        if state["err"] is not None:
+            if not dlg.wasCanceled():
+                QMessageBox.warning(self, APP_NAME, f"The download didn't finish:\n{state['err']}")
+            return
+        try:
+            updater.start_install(state["path"])
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't start the update:\n{exc}")
+            return
+        self.close()
 
     def closeEvent(self, e):
         if self.engine.state == RECORDING:

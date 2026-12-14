@@ -8,9 +8,19 @@ WHAT IT DOES
   a stereo mix (WAV and MP3) or stems (one WAV per track).
   "Virtual soundcheck" sends each track back to the mixer on its own USB channel
   so you can mix last Sunday's band through the CQ.
-- Live Mix tab: controls the CQ itself over the network (or USB MIDI): channel
-  faders, mutes and pan, the monitor mixes (Out 1-6) and FX sends, DCAs, mute
-  groups and scene recall. Moving a fader on the desk moves it on screen too.
+- Mixer tab: controls the CQ itself over the network (or USB MIDI), laid out
+  like the CQ app: HOME (scene recall, soft keys), FADER (channel faders, mutes
+  and pan, outputs, DCAs, mute groups), CHANNEL (one channel's sends to Out 1-6
+  and FX 1-4), FX (send and return levels, mutes), CONFIG (setup help). The
+  "Sends To" column switches the faders to a monitor mix or FX send. Moving a
+  fader on the desk moves it on screen too.
+  Not reachable remotely (Allen & Heath's protocol doesn't include them), so set
+  these on the CQ: gain, 48V, polarity, input source, HPF, gate, PEQ,
+  compressor, effect type and settings, AMM, Bluetooth, USB/SD settings,
+  names, meters.
+- Updates: GH Studio checks GitHub once a day for a newer version and offers
+  to install it (the "Updates" button checks straight away). Keep the GH Studio
+  folder somewhere you can write to, such as Documents, so updates can install.
 
 ONE-TIME SETUP ON THE LAPTOP
 1. Install the "CQ USB Audio Driver" (Windows ASIO/WDM, v5.50.0) from Allen &
@@ -21,23 +31,29 @@ ONE-TIME SETUP ON THE LAPTOP
    needs (a few minutes). After that it opens straight away.
 
 ON THE CQ-18T
-- CONFIG > DIGITAL AUDIO > USB/SD: set Stream Mode to Multitrack, and the sample
+- CONFIG > USB / SD tab: set Stream Mode to Multitrack, and the sample
   rate (48 kHz or 96 kHz) to match GH Studio's Settings.
 - The USB/SD "source point" there sets how much of the channel processing goes
   into the recording.
 - Connect the CQ's USB-B port to the laptop.
-- For Live Mix over the network: the laptop must be on the same network as the
-  CQ. Type the CQ's IP address (CONFIG > NETWORK) on the Live Mix tab. The CQ
+- For the Mixer tab over the network: the laptop must be on the same network as the
+  CQ. Type the CQ's IP address (CONFIG > CONTROL & NETWORK > Network) on the Mixer tab. The CQ
   allows one of these control connections at a time.
 
 IN GH STUDIO
 - Settings: Driver type ASIO, Record from the Allen & Heath device.
   No mixer handy? Choose "Demo" to try everything with test tones.
 - R = record this track, M = mute, S = solo. Click a name to rename it
-  (Kick, Bass, Pastor mic...). Names also show on the Live Mix tab.
+  (Kick, Bass, Pastor mic...). Names also show on the Mixer tab.
 - Record: Ctrl+R. Play / pause: Space. Stop: back to where you pressed Play.
 - Drag on the timeline to select a song, then Loop or Export just that part.
 - Recordings are saved in Documents\GH Studio\<session name>\Audio as WAV files,
   one per track. Recording again on a track keeps the earlier take on disk.
 
-Optional: "Build GH Studio.exe.bat" makes a standalone GH Studio.exe folder.
+THE .EXE AND NEW VERSIONS
+GitHub builds "GH Studio.exe" for every change (Actions tab, GH-Studio-Windows
+artifact). To publish a new version for the church PCs: raise __version__ in
+ghstudio/__init__.py, then push a tag with the same number, e.g. v0.2.0. GitHub
+then builds the zip and publishes it as a release, and every GH Studio offers
+it on its next update check.
+Optional: "Build GH Studio.exe.bat" makes the same standalone folder locally.

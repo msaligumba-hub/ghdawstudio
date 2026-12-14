@@ -170,6 +170,12 @@ def scene_bytes(scene: int) -> bytes:
     return bytes([0xB0, 0x00, 0x00, 0xC0, (scene - 1) & 0x7F])
 
 
+def soft_key_bytes(key: int, pressed: bool) -> bytes:
+    """Press (Note On, velocity 7F) or release (Note Off) soft key 1-3."""
+    note = 0x30 + (key - 1)
+    return bytes([0x90, note, 0x7F]) if pressed else bytes([0x80, note, 0x00])
+
+
 def mute_value(on: bool) -> int:
     return 1 if on else 0
 
