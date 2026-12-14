@@ -114,8 +114,9 @@ class AudioEngine:
             return False
 
     def close_stream(self):
-        if self.state != STOPPED:
-            self.stop()
+        # stop() also after an automatic stop at the end, so the disk reader
+        # lets go of the WAV files (Windows can't move or delete open files)
+        self.stop()
         if self.stream is not None:
             try:
                 self.stream.stop()
