@@ -53,7 +53,9 @@ IN GH STUDIO
 THE .EXE AND NEW VERSIONS
 GitHub builds "GH Studio.exe" for every change (Actions tab, GH-Studio-Windows
 artifact). To publish a new version for the church PCs: raise __version__ in
-ghstudio/__init__.py, then push a tag with the same number, e.g. v0.2.0. GitHub
-then builds the zip and publishes it as a release, and every GH Studio offers
-it on its next update check.
+ghstudio/__init__.py, then either push a tag with the same number (e.g. v0.2.0)
+or, on the repo's Releases page, choose "Draft a new release", type the tag
+(e.g. v0.2.0), pick main and press Publish release. GitHub then builds the zip
+and attaches it to the release (about 5 minutes), and every GH Studio offers it
+on its next update check.
 Optional: "Build GH Studio.exe.bat" makes the same standalone folder locally.
