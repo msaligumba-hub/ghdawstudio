@@ -14,6 +14,13 @@ WHAT IT DOES
   and FX 1-4), FX (send and return levels, mutes), CONFIG (setup help). The
   "Sends To" column switches the faders to a monitor mix or FX send. Moving a
   fader on the desk moves it on screen too.
+  The FADER page shows every fader side by side (inputs, ST/USB/BT, FX returns,
+  outputs, DCAs) and scrolls sideways; "Narrow faders" fits more on screen.
+  Right-click a fader's name, or press its pencil, to give it your own name and
+  colour (e.g. red for mics, green for keys). They're saved on this laptop; the
+  CQ's own channel names and colours can't be changed remotely. Drag a fader to
+  move it (Shift for fine), scroll to nudge, double-click for 0 dB; a single
+  click never makes it jump.
   Not reachable remotely (Allen & Heath's protocol doesn't include them), so set
   these on the CQ: gain, 48V, polarity, input source, HPF, gate, PEQ,
   compressor, effect type and settings, AMM, Bluetooth, USB/SD settings,
@@ -44,7 +51,8 @@ IN GH STUDIO
 - Settings: Driver type ASIO, Record from the Allen & Heath device.
   No mixer handy? Choose "Demo" to try everything with test tones.
 - R = record this track, M = mute, S = solo. Click a name to rename it
-  (Kick, Bass, Pastor mic...). Names also show on the Mixer tab.
+  (Kick, Bass, Pastor mic...). Names also show on the Mixer tab, unless you've
+  named that fader on the Mixer tab itself.
 - Record: Ctrl+R. Play / pause: Space. Stop: back to where you pressed Play.
 - Drag on the timeline to select a song, then Loop or Export just that part.
 - Recordings are saved in Documents\GH Studio\<session name>\Audio as WAV files,

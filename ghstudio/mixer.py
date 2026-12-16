@@ -1,16 +1,20 @@
 """Mixer tab: control the CQ-18T from the laptop.
 
 The layout follows the CQ app's pages (Home, Fader, Channel, FX, Config, with a
-"Sends To" column on the right) in GH Studio's own design. Only what
+"Sends To" column on the right) in GH Studio's own design. The Fader page shows
+every fader side by side; each can have your own name and colour, kept on this
+laptop (the CQ's own channel names and colours can't be set remotely). Only what
 Allen & Heath's CQ MIDI Protocol V1.2 exposes is wired up; everything else is
 shown as "set on the mixer" so nobody is misled.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, QObject, QSettings, QTimer
+from PySide6.QtCore import Qt, Signal, QObject, QSettings, QTimer, QPointF, QRectF
+from PySide6.QtGui import QColor, QPainter, QPen, QFontMetrics, QPixmap, QIcon
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
                                QPushButton, QComboBox, QSlider, QToolButton, QFrame, QSpinBox,
-                               QMessageBox, QSizePolicy, QStackedWidget, QButtonGroup, QScrollArea)
+                               QMessageBox, QSizePolicy, QStackedWidget, QButtonGroup, QScrollArea,
+                               QMenu, QInputDialog, QColorDialog)
 
 from . import cqcontrol as cq
 
@@ -130,10 +134,12 @@ class LevelControl(QWidget, Control):
 class ToggleControl(QToolButton, Control):
     """Mute, mute group or DCA mute button."""
 
-    def __init__(self, page, text="MUTE", param=None, color=MUTE_RED):
+    def __init__(self, page, text="MUTE", param=None, color=MUTE_RED, on_text=None):
         super().__init__()
         self.page = page
         self.param = param
+        self.off_text = text
+        self.on_text = on_text or text
         self.setText(text)
         self.setCheckable(True)
         self.setMinimumHeight(30)
@@ -142,12 +148,14 @@ class ToggleControl(QToolButton, Control):
         self.toggled.connect(self._toggled)
 
     def _toggled(self, on):
+        self.setText(self.on_text if on else self.off_text)
         if self.param is not None:
             self.page.send(self.param, cq.mute_value(on), self)
 
     def show(self, value):
         self.blockSignals(True)
         self.setChecked(bool(value and value & 1))
+        self.setText(self.on_text if self.isChecked() else self.off_text)
         self.blockSignals(False)
 
 
@@ -180,55 +188,373 @@ class PanControl(QWidget, Control):
         self.slider.blockSignals(False)
 
 
-# ======================================================================= channel strip
-class Strip(QFrame):
-    """Name, pan (Main LR), mute, fader. Clicking the name selects the channel."""
+# ======================================================================= fader strip
+# Colours a fader can take. The first is "no colour" (the type's default).
+STRIP_COLORS = [
+    ("Default", None), ("Red", "#e5534b"), ("Orange", "#f0883e"), ("Yellow", "#e3b341"),
+    ("Green", "#57ab5a"), ("Teal", "#39c5bb"), ("Blue", "#6cb6ff"), ("Purple", "#b083f0"),
+    ("Pink", "#f47fb3"), ("Grey", "#9ea7b3"), ("White", "#e6edf3"),
+]
+TYPE_COLORS = {"ip": "#7cc8ef", "st": "#b083f0", "usb": "#b083f0", "bt": "#b083f0",
+               "fx": "#57ab5a", "m": "#f0a35e", "dca": "#c9a0ff"}
+SCALE_MARKS = [10, 5, 0, -5, -10, -20, -30, -40, -60, None]
+SCALE_MARKS_NARROW = [10, 0, -10, -30, None]
 
-    def __init__(self, page, title, source=None, with_pan=True, mute=True, color="#2a2e35"):
+
+def type_color(key: str) -> str:
+    for prefix in ("dca", "usb", "ip", "st", "bt", "fx", "m"):
+        if key.startswith(prefix):
+            return TYPE_COLORS[prefix]
+    return ACCENT
+
+
+def display_name(custom: str | None, track: str | None, default: str) -> str:
+    """The name a fader shows: yours first, then the recording track's name, then the channel's own."""
+    if custom and custom.strip():
+        return custom.strip()
+    if track and track.strip() and not track.startswith("Input "):
+        return track.strip()
+    return default
+
+
+def valid_color(c) -> str | None:
+    c = (c or "").strip()
+    if len(c) == 7 and c.startswith("#"):
+        try:
+            int(c[1:], 16)
+            return c.lower()
+        except ValueError:
+            pass
+    return None
+
+
+class Fader(QWidget):
+    """A console-style fader with a dB scale. Drag anywhere on it to move it (Shift for fine),
+    scroll to nudge, double-click for 0 dB. Clicking doesn't jump, so a stray click can't
+    change the live sound."""
+    valueChanged = Signal(int)
+
+    def __init__(self, color=ACCENT):
+        super().__init__()
+        self._value = 0
+        self.color = QColor(color)
+        self.narrow = False
+        self._drag = None
+        self.setMinimumHeight(220)
+        self.setMinimumWidth(56)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFocusPolicy(Qt.WheelFocus)
+        self.setCursor(Qt.SizeVerCursor)
+        self.setToolTip("Drag to move (hold Shift for fine moves), scroll to nudge, double-click for 0 dB")
+
+    # -- value
+    def value(self):
+        return self._value
+
+    def setValue(self, v):
+        v = max(0, min(1000, int(v)))
+        if v != self._value:
+            self._value = v
+            self.update()
+            self.valueChanged.emit(v)
+
+    def set_color(self, color):
+        self.color = QColor(color)
+        self.update()
+
+    def set_narrow(self, on):
+        self.narrow = on
+        self.update()
+
+    # -- geometry
+    def _metrics(self):
+        r = 11 if self.narrow else 13           # handle radius
+        top, bottom = r + 4, r + 4
+        scale_w = 24 if self.narrow else 34
+        track_x = scale_w + 8 + r
+        return r, top, bottom, scale_w, track_x
+
+    def _y(self, v):
+        r, top, bottom, *_ = self._metrics()
+        span = max(1, self.height() - top - bottom)
+        return self.height() - bottom - v / 1000 * span
+
+    # -- events
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.isEnabled():
+            self._drag = (e.position().y(), self._value)
+            self.setFocus()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        y0, v0 = self._drag
+        r, top, bottom, *_ = self._metrics()
+        span = max(1, self.height() - top - bottom)
+        dv = (y0 - e.position().y()) / span * 1000
+        if e.modifiers() & Qt.ShiftModifier:
+            dv /= 4
+        self.setValue(v0 + dv)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        if self.isEnabled():
+            self.setValue(750)
+
+    def wheelEvent(self, e):
+        if self.isEnabled():
+            steps = e.angleDelta().y() / 120
+            self.setValue(self._value + steps * (3 if e.modifiers() & Qt.ShiftModifier else 10))
+            e.accept()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Up, Qt.Key_Down):
+            self.setValue(self._value + (5 if e.key() == Qt.Key_Up else -5))
+        else:
+            super().keyPressEvent(e)
+
+    # -- drawing
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r, top, bottom, scale_w, track_x = self._metrics()
+        enabled = self.isEnabled()
+        col = QColor(self.color) if enabled else QColor("#5b636e")
+        f = p.font()
+        f.setPointSizeF(7.5 if self.narrow else 8.5)
+        p.setFont(f)
+        # scale
+        for mark in (SCALE_MARKS_NARROW if self.narrow else SCALE_MARKS):
+            y = self._y(db_to_pos(mark))
+            p.setPen(QColor("#c9d1d9") if enabled else QColor("#6b737d"))
+            text = "-∞" if mark is None else str(mark)
+            p.drawText(QRectF(0, y - 8, scale_w - 4, 16), Qt.AlignRight | Qt.AlignVCenter, text)
+            p.setPen(QPen(QColor("#8b949e"), 1))
+            p.drawLine(QPointF(scale_w - 2, y), QPointF(scale_w + 4, y))
+        # track
+        y_top, y_bot = self._y(1000), self._y(0)
+        y_val = self._y(self._value)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#3a414b"))
+        p.drawRoundedRect(QRectF(track_x - 3, y_top - 2, 6, y_bot - y_top + 4), 3, 3)
+        fill = QColor(col)
+        fill.setAlpha(200 if enabled else 120)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(track_x - 3, y_val, 6, y_bot - y_val + 2), 3, 3)
+        # handle
+        p.setBrush(col)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.drawEllipse(QPointF(track_x, y_val), r, r)
+        p.setPen(QPen(QColor(255, 255, 255, 160), 1))
+        p.drawLine(QPointF(track_x - r + 3, y_val), QPointF(track_x + r - 3, y_val))
+        p.end()
+
+
+class StripLevel(QWidget, Control):
+    """The dB readout and fader of a strip."""
+
+    def __init__(self, page, color, param=None):
         super().__init__()
         self.page = page
-        self.source = source
-        self.setObjectName("strip")
-        self.base_color = color
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setMinimumWidth(84)
+        self.param = param
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        lay.setSpacing(5)
-        self.name = QPushButton(title)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.db = QLabel("–")
+        self.db.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.db)
+        self.fader = Fader(color)
+        self.fader.valueChanged.connect(self._moved)
+        lay.addWidget(self.fader, 1)
+        self.set_color(color)
+
+    # the Channel page and Sends To code use .slider like LevelControl
+    @property
+    def slider(self):
+        return self.fader
+
+    def set_color(self, color):
+        self.fader.set_color(color)
+        self.db.setStyleSheet(f"color:{color}; font-size:15px; font-weight:bold; font-family:Consolas, monospace;")
+
+    def _moved(self, pos):
+        db = pos_to_db(pos)
+        self.db.setText(fmt_db(db).replace("+", "") if db is not None else "-∞")
+        if self.param is not None:
+            self.page.send(self.param, cq.db_to_value(db), self)
+
+    def show(self, value):
+        self.fader.blockSignals(True)
+        if value is None:
+            self.fader.setValue(0)
+            self.db.setText("–")
+        else:
+            db = cq.value_to_db(value)
+            self.fader.setValue(db_to_pos(db))
+            self.db.setText("-∞" if db is None else fmt_db(db).replace("+", ""))
+        self.fader.blockSignals(False)
+
+
+class Strip(QFrame):
+    """One fader card: your name and colour, the channel it is, dB, (pan), fader, mute.
+    Click the name to open the channel on the CHANNEL page; right-click (or the ✎ button)
+    to rename or colour it."""
+
+    def __init__(self, page, key, default_label, source=None, with_pan=True, mute=True):
+        super().__init__()
+        self.page = page
+        self.key = key
+        self.source = source
+        self.default_label = default_label
+        self.custom_name = page.qs.value(f"strips/{key}/name", "") or ""
+        self.custom_color = valid_color(page.qs.value(f"strips/{key}/color", ""))
+        self.track_name = None
+        self.selected = False
+        self.setObjectName("strip")
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda pos: self.menu(self.mapToGlobal(pos)))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 4, 6, 6)
+        lay.setSpacing(3)
+        self.band = QFrame()
+        self.band.setFixedHeight(4)
+        lay.addWidget(self.band)
+        self.name = QPushButton()
         self.name.setFlat(True)
-        self.name.setMinimumHeight(36)
-        self.name.setStyleSheet("QPushButton { color:#e8eaed; font-weight:bold; border:0; }")
-        self.name.clicked.connect(lambda: page.select_channel(self.source) if self.source else None)
+        self.name.setCursor(Qt.PointingHandCursor)
+        self.name.setToolTip("Click to open this channel. Right-click to rename or colour it.")
+        self.name.clicked.connect(lambda: page.open_channel(self.source) if self.source else None)
+        self.name.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.name.customContextMenuRequested.connect(lambda pos: self.menu(self.name.mapToGlobal(pos)))
         lay.addWidget(self.name)
+        sub = QHBoxLayout()
+        sub.setSpacing(2)
+        self.sub = QLabel(default_label)
+        self.sub.setAlignment(Qt.AlignCenter)
+        self.sub.setStyleSheet("color:#8b949e; font-size:11px;")
+        sub.addWidget(self.sub, 1)
+        self.edit_btn = QToolButton()
+        self.edit_btn.setText("✎")
+        self.edit_btn.setAutoRaise(True)
+        self.edit_btn.setToolTip("Rename or colour this fader")
+        self.edit_btn.setStyleSheet("QToolButton { color:#8b949e; border:0; } QToolButton:hover { color:white; }")
+        self.edit_btn.clicked.connect(lambda: self.menu(self.edit_btn.mapToGlobal(self.edit_btn.rect().bottomLeft())))
+        sub.addWidget(self.edit_btn)
+        lay.addLayout(sub)
         self.pan = PanControl(page) if with_pan else None
         if self.pan:
             lay.addWidget(self.pan)
-        self.level = LevelControl(page)
+        self.level = StripLevel(page, self.color())
         lay.addWidget(self.level, 1)
-        self.mute = ToggleControl(page) if mute else None
+        self.mute = ToggleControl(page, "MUTE", on_text="MUTED") if mute else None
         if self.mute:
+            self.mute.setMinimumHeight(34)
             lay.addWidget(self.mute)
-        self.set_selected(False)
+        else:
+            lay.addSpacing(34)          # keep faders level with the strips that have a mute
+        self.set_narrow(False)
+        self.refresh()
 
     def controls(self):
         return [c for c in (self.pan, self.level, self.mute) if c is not None]
 
+    def color(self) -> str:
+        return self.custom_color or type_color(self.key)
+
+    def label(self) -> str:
+        return display_name(self.custom_name, self.track_name, self.default_label)
+
+    def set_narrow(self, on):
+        self.narrow = on
+        self.setFixedWidth(84 if on else 118)
+        self.level.fader.set_narrow(on)
+        self.refresh()
+
+    def _fit_name(self):
+        fm = QFontMetrics(self.name.font())
+        self.name.setText(fm.elidedText(self.label(), Qt.ElideRight, max(40, self.width() - 16)))
+        self.name.setToolTip(f"{self.label()}  ({self.default_label})\n"
+                             "Click to open this channel. Right-click to rename or colour it.")
+
+    def refresh(self):
+        text = self.label()
+        self.name.setStyleSheet("QPushButton { color:#f0f3f6; font-weight:bold; font-size:%dpx; border:0;"
+                                " text-align:center; }" % (13 if self.narrow else 15))
+        self.sub.setText(self.default_label if text != self.default_label else " ")
+        self._fit_name()
+        col = self.color()
+        self.band.setStyleSheet(f"background:{col}; border-radius:2px;")
+        self.level.set_color(col)
+        self.set_selected(self.selected)
+
     def set_selected(self, on):
-        border = ACCENT if on else "#16181b"
-        self.setStyleSheet(f"#strip {{ background:{self.base_color}; border:2px solid {border}; border-radius:6px; }}")
+        self.selected = on
+        border = self.color() if on else "#3a414b"
+        self.setStyleSheet(f"#strip {{ background:#22272e; border:{2 if on else 1}px solid {border};"
+                           " border-radius:10px; }")
+
+    def menu(self, at):
+        m = QMenu(self)
+        m.addAction("Rename…", self.rename)
+        cm = m.addMenu("Colour")
+        for name, c in STRIP_COLORS:
+            act = cm.addAction(self._swatch(c or type_color(self.key)), name)
+            act.setCheckable(True)
+            act.setChecked((self.custom_color or None) == c)
+            act.triggered.connect(lambda _=False, c=c: self.set_custom(color=c or ""))
+        cm.addSeparator()
+        cm.addAction("Other colour…", self.pick_color)
+        if self.source and self.source.key.startswith("ip"):
+            same = m.addMenu("Colour these inputs the same")
+            for label, rng in (("Inputs 1-4", range(1, 5)), ("Inputs 5-8", range(5, 9)),
+                               ("Inputs 9-12", range(9, 13)), ("Inputs 13-16", range(13, 17)),
+                               ("Inputs 1-16", range(1, 17))):
+                same.addAction(label, lambda rng=rng: self.page.color_strips(
+                    [f"ip{i}" for i in rng], self.custom_color or ""))
+        m.addSeparator()
+        reset = m.addAction("Reset name and colour", lambda: self.set_custom(name="", color=""))
+        reset.setEnabled(bool(self.custom_name or self.custom_color))
+        m.exec(at)
+
+    @staticmethod
+    def _swatch(c):
+        pm = QPixmap(14, 14)
+        pm.fill(QColor(c))
+        return QIcon(pm)
+
+    def rename(self):
+        text, ok = QInputDialog.getText(self, "Rename fader",
+                                        f"Name for {self.default_label} (for example Pastor's mic, Keys, Drums).\n"
+                                        "Leave it empty to go back to the channel's own name.",
+                                        text=self.custom_name)
+        if ok:
+            self.set_custom(name=text.strip()[:40])
+
+    def pick_color(self):
+        c = QColorDialog.getColor(QColor(self.color()), self, "Fader colour")
+        if c.isValid():
+            self.set_custom(color=c.name())
+
+    def set_custom(self, name=None, color=None):
+        if name is not None:
+            self.custom_name = name
+            self.page.qs.setValue(f"strips/{self.key}/name", name)
+        if color is not None:
+            self.custom_color = valid_color(color)
+            self.page.qs.setValue(f"strips/{self.key}/color", self.custom_color or "")
+        self.refresh()
+        self.page.strip_changed(self)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_name()
 
 
 # ======================================================================= the page
 SOURCE_BY_KEY = {s.key: s for s in cq.SOURCES}
-BANKS = [
-    ("Inputs 1-8", [f"ip{i}" for i in range(1, 9)]),
-    ("Inputs 9-16", [f"ip{i}" for i in range(9, 17)]),
-    ("ST / USB / BT", ["st1", "st2", "usb", "bt"]),
-    ("FX returns", ["fx1", "fx2", "fx3", "fx4"]),
-    ("Outputs", []),
-    ("DCAs", []),
-]
+STRIP_GROUPS = ["Inputs 1-16", "ST / USB / BT", "FX returns", "Outputs", "DCAs"]
 OUT_MIXES = [f"Out {k}" for k in range(1, 7)]
 FX_MIXES = [f"FX {k}" for k in range(1, 5)]
 
@@ -304,7 +630,7 @@ class MixerPage(QWidget):
         self.page_group.button(1).setChecked(True)
         self._show_page(1)
         self._how_changed(0)
-        self._show_bank(0)
+        self._style_channel_buttons()
         self._set_mix("Main LR")
         self.select_channel(self.selected)
         self._set_enabled(False)
@@ -397,56 +723,89 @@ class MixerPage(QWidget):
 
     # ---- FADER
     def _build_fader(self):
+        """Every fader side by side in one row that scrolls sideways, grouped like the desk."""
         w = QWidget()
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        outer = QVBoxLayout(w)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(4)
 
-        left = QVBoxLayout()
-        left.setSpacing(4)
-        self.bank_group = QButtonGroup(self)
-        for i, (name, _) in enumerate(BANKS):
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        top.addWidget(QLabel("Go to"))
+        self.jump_buttons = {}
+        for name in STRIP_GROUPS:
             b = QPushButton(name)
-            b.setCheckable(True)
-            b.setMinimumSize(120, 40)
             b.setStyleSheet(_btn_style())
-            self.bank_group.addButton(b, i)
-            left.addWidget(b)
-        self.bank_group.idClicked.connect(self._show_bank)
-        left.addStretch(1)
-        lay.addLayout(left)
+            b.clicked.connect(lambda _=False, n=name: self._jump_to(n))
+            top.addWidget(b)
+            self.jump_buttons[name] = b
+        top.addSpacing(12)
+        self.narrow_btn = QPushButton("Narrow faders")
+        self.narrow_btn.setCheckable(True)
+        self.narrow_btn.setToolTip("Fit more faders on the screen")
+        self.narrow_btn.setStyleSheet(_btn_style())
+        self.narrow_btn.toggled.connect(self._set_narrow)
+        top.addWidget(self.narrow_btn)
+        tip = QLabel("Right-click a fader's name (or press ✎) to rename or colour it.")
+        tip.setStyleSheet("color:#9aa0a6;")
+        top.addWidget(tip, 1)
+        outer.addLayout(top)
 
         self.strip_area = QWidget()
         sl = QHBoxLayout(self.strip_area)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.setSpacing(4)
+        sl.setContentsMargins(4, 0, 4, 4)
+        sl.setSpacing(6)
         self.strips: dict[str, Strip] = {}
-        for s in cq.SOURCES:
-            color = "#2b2f37" if s.key.startswith("ip") else ("#2c3330" if s.key.startswith("fx") else "#2f2c36")
-            st = Strip(self, s.label, source=s, color=color)
-            sl.addWidget(st)
-            self.strips[s.key] = st
+        self.all_strips: list[Strip] = []
+        self.group_boxes: dict[str, QWidget] = {}
+
+        def group(name):
+            box = QWidget()
+            gl = QVBoxLayout(box)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(3)
+            lab = QLabel(name)
+            lab.setStyleSheet("color:#9fb4c8; font-weight:bold; padding-left:4px;")
+            gl.addWidget(lab)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            gl.addLayout(row, 1)
+            sl.addWidget(box)
+            self.group_boxes[name] = box
+            return row
+
+        def add(row, st):
+            row.addWidget(st)
+            self.all_strips.append(st)
             self._register(*st.controls())
+
+        groups = {"ip": group("Inputs 1-16"), "st": group("ST / USB / BT"), "fx": group("FX returns")}
+        for s in cq.SOURCES:
+            st = Strip(self, s.key, s.label, source=s)
+            kind = "ip" if s.key.startswith("ip") else ("fx" if s.key.startswith("fx") else "st")
+            add(groups[kind], st)
+            self.strips[s.key] = st
+        row = group("Outputs")
         self.master_strips: dict[str, Strip] = {}
         for mix in ["Main LR"] + OUT_MIXES + FX_MIXES:
-            st = Strip(self, mix, with_pan=False, mute=cq.master_mute_param(mix) is not None, color="#35302a")
+            key = "m-" + mix.lower().replace(" ", "")
+            st = Strip(self, key, mix, with_pan=False, mute=cq.master_mute_param(mix) is not None)
             st.level.param = cq.master_level_param(mix)
             if st.mute:
                 st.mute.param = cq.master_mute_param(mix)
-            st.setMinimumWidth(70)
-            sl.addWidget(st)
+            add(row, st)
             self.master_strips[mix] = st
-            self._register(*st.controls())
+        row = group("DCAs")
         self.dca_strips = []
         for n in range(1, 5):
-            st = Strip(self, f"DCA {n}", with_pan=False, color="#2d2a35")
+            st = Strip(self, f"dca{n}", f"DCA {n}", with_pan=False)
             st.level.param = cq.dca_level_param(n)
             st.mute.param = cq.dca_mute_param(n)
-            sl.addWidget(st)
+            add(row, st)
             self.dca_strips.append(st)
-            self._register(*st.controls())
         self.mg_box = QWidget()
         mg = QVBoxLayout(self.mg_box)
+        mg.setContentsMargins(0, 0, 0, 0)
         mg.addWidget(_section("Mute groups"))
         self.mute_groups = []
         for n in range(1, 5):
@@ -461,34 +820,53 @@ class MixerPage(QWidget):
         note.setStyleSheet("color:#9aa0a6;")
         mg.addWidget(note)
         mg.addStretch(1)
-        self.mg_box.setFixedWidth(200)
-        sl.addWidget(self.mg_box)
-        lay.addWidget(self.strip_area, 1)
+        self.mg_box.setFixedWidth(170)
+        row.addWidget(self.mg_box)
+        sl.addStretch(1)
+
+        self.strip_scroll = QScrollArea()
+        self.strip_scroll.setWidget(self.strip_area)
+        self.strip_scroll.setWidgetResizable(True)
+        self.strip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        self.strip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.strip_scroll.setFrameShape(QFrame.NoFrame)
+        outer.addWidget(self.strip_scroll, 1)
+        self._set_narrow(self.qs.value("narrow_faders", "false") in (True, "true"), save=False)
         return w
 
     # ---- CHANNEL (the CQ app's PROCESSING page, limited to what the protocol reaches)
     def _build_channel(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Channel"))
-        self.ch_combo = QComboBox()
-        for s in cq.SOURCES:
-            self.ch_combo.addItem(s.label, s.key)
-        self.ch_combo.currentIndexChanged.connect(
-            lambda i: self.select_channel(SOURCE_BY_KEY[self.ch_combo.itemData(i)]))
-        top.addWidget(self.ch_combo)
+        self.ch_buttons: dict[str, QPushButton] = {}
+        pick = QWidget()
+        pl = QHBoxLayout(pick)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(3)
+        for src in cq.SOURCES:
+            b = QPushButton(src.label)
+            b.setCheckable(True)
+            b.setMinimumHeight(34)
+            b.clicked.connect(lambda _=False, src=src: self.select_channel(src))
+            pl.addWidget(b)
+            self.ch_buttons[src.key] = b
+        pl.addStretch(1)
+        ps = QScrollArea()
+        ps.setWidget(pick)
+        ps.setWidgetResizable(True)
+        ps.setFrameShape(QFrame.NoFrame)
+        ps.setFixedHeight(52)
+        ps.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        lay.addWidget(ps)
         self.ch_title = QLabel("")
-        self.ch_title.setStyleSheet("font-size:18px; font-weight:bold; padding-left:12px;")
-        top.addWidget(self.ch_title)
-        top.addStretch(1)
-        lay.addLayout(top)
+        self.ch_title.setStyleSheet("font-size:18px; font-weight:bold;")
+        lay.addWidget(self.ch_title)
 
         cols = QHBoxLayout()
         # left: main mix
         left = QVBoxLayout()
         left.addWidget(_section("Main LR"))
-        self.ch_level = LevelControl(self, label="")
+        self.ch_level = StripLevel(self, ACCENT)
         self.ch_pan = PanControl(self)
         self.ch_mute = ToggleControl(self)
         left.addWidget(self.ch_pan)
@@ -667,17 +1045,46 @@ class MixerPage(QWidget):
     def _show_page(self, i):
         self.stack.setCurrentIndex(i)
 
-    def _show_bank(self, i):
-        self.bank = i
-        self.bank_group.button(i).setChecked(True)
-        name, keys = BANKS[i]
-        for k, st in self.strips.items():
-            st.setVisible(k in keys)
-        for st in self.master_strips.values():
-            st.setVisible(name == "Outputs")
-        for st in self.dca_strips:
-            st.setVisible(name == "DCAs")
-        self.mg_box.setVisible(name == "DCAs")
+    def _jump_to(self, name):
+        box = self.group_boxes[name]
+        self.strip_scroll.horizontalScrollBar().setValue(box.x())
+
+    def _set_narrow(self, on, save=True):
+        if self.narrow_btn.isChecked() != on:
+            self.narrow_btn.setChecked(on)
+            return          # toggled() calls back in
+        for st in self.all_strips:
+            st.set_narrow(on)
+        if save:
+            self.qs.setValue("narrow_faders", on)
+
+    def color_strips(self, keys, color):
+        for k in keys:
+            st = self.strips.get(k)
+            if st:
+                st.custom_color = valid_color(color)
+                self.qs.setValue(f"strips/{k}/color", st.custom_color or "")
+                st.refresh()
+        self._style_channel_buttons()
+
+    def strip_changed(self, strip):
+        self._style_channel_buttons()
+        if strip.source is not None and strip.source == self.selected:
+            self.select_channel(self.selected)
+
+    def _style_channel_buttons(self):
+        for key, b in self.ch_buttons.items():
+            st = self.strips[key]
+            b.setText(st.label())
+            col = st.color()
+            b.setStyleSheet("QPushButton { background:#2b3038; color:#e6edf3; border:1px solid #444c56;"
+                            f" border-top:3px solid {col}; border-radius:4px; padding:4px 10px; }}"
+                            f"QPushButton:checked {{ background:{col}; color:#111418; font-weight:bold; }}")
+
+    def open_channel(self, src):
+        self.select_channel(src)
+        self.page_group.button(2).setChecked(True)
+        self._show_page(2)
 
     def _set_mix(self, mix):
         self.mix = mix
@@ -704,12 +1111,11 @@ class MixerPage(QWidget):
         self.selected = src
         for k, st in self.strips.items():
             st.set_selected(k == src.key)
-        i = self.ch_combo.findData(src.key)
-        if i != self.ch_combo.currentIndex():
-            self.ch_combo.blockSignals(True)
-            self.ch_combo.setCurrentIndex(i)
-            self.ch_combo.blockSignals(False)
-        self.ch_title.setText(self.strips[src.key].name.text().replace("\n", "  "))
+        for k, b in self.ch_buttons.items():
+            b.setChecked(k == src.key)
+        st = self.strips[src.key]
+        self.ch_level.set_color(st.color())
+        self.ch_title.setText(st.label() if st.label() == src.label else f"{st.label()}  ({src.label})")
         self.ch_level.param = cq.level_param(src, "Main LR")
         self.ch_pan.param = cq.pan_param(src)
         self.ch_mute.param = cq.mute_param(src)
@@ -724,11 +1130,13 @@ class MixerPage(QWidget):
                                if c.param is not None])
 
     def update_names(self):
+        """Inputs you haven't named here show the recording track's name."""
         names = self.track_names() or {}
         for i in range(16):
             st = self.strips[f"ip{i + 1}"]
-            n = names.get(i)
-            st.name.setText(f"Ip {i + 1}\n{n}" if n and not n.startswith("Input ") else f"Ip {i + 1}")
+            st.track_name = names.get(i)
+            st.refresh()
+        self._style_channel_buttons()
         self.select_channel(self.selected)
 
     def _all_params(self):
