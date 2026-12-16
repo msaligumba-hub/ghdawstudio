@@ -1,27 +1,32 @@
-"""Mixer tab: control the CQ-18T from the laptop.
+"""Mixer: control the CQ-18T from the laptop.
 
-The layout follows the CQ app's pages (Home, Fader, Channel, FX, Config, with a
-"Sends To" column on the right) in GH Studio's own design. The Fader page shows
-faders in two rows of 8 (inputs 1-8 over 9-16) with no scrolling; each can have your own name and colour, kept on this
-laptop (the CQ's own channel names and colours can't be set remotely). Only what
-Allen & Heath's CQ MIDI Protocol V1.2 exposes is wired up; everything else is
-shown as "set on the mixer" so nobody is misled.
+The Mixer view shows faders in two rows of 8 (inputs 1-8 over 9-16) with no scrolling, plus
+pages for the other faders, one channel's sends and the FX units, with a "Sends To" list on the
+right. Scenes (scene recall and soft keys) and Setup (connecting to the mixer) are their own
+views. Each fader can have your own name and colour, kept on this laptop (the CQ's own channel
+names and colours can't be set remotely). Only what Allen & Heath's CQ MIDI Protocol V1.2
+exposes is wired up; everything else is shown as "set on the mixer" so nobody is misled.
+Level meters come from the USB audio (the protocol has no meters), so they only move while
+the CQ is plugged into this laptop by USB.
 """
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, Signal, QObject, QSettings, QTimer, QPointF, QRectF
-from PySide6.QtGui import QColor, QPainter, QPen, QFontMetrics, QPixmap, QIcon
+from PySide6.QtGui import QColor, QPainter, QPen, QFontMetrics, QPixmap, QIcon, QLinearGradient, QFont
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
                                QPushButton, QComboBox, QSlider, QToolButton, QFrame, QSpinBox,
                                QMessageBox, QSizePolicy, QStackedWidget, QButtonGroup, QScrollArea,
                                QMenu, QInputDialog, QColorDialog)
 
 from . import cqcontrol as cq
+from . import theme
 
-ACCENT = "#4aa3ff"
-MUTE_RED = "#d83a3a"
-PANEL = "#262a30"
-DARK = "#1c1f23"
+ACCENT = theme.ACCENT_HI
+MUTE_RED = theme.BAD
+PANEL = theme.SURFACE
+DARK = theme.BG
 
 # fader position (0..1000) <-> dB, shaped like a console fader
 _LAW = [(0, None), (40, -60.0), (150, -40.0), (300, -25.0), (450, -15.0), (600, -7.0),
@@ -52,18 +57,31 @@ def db_to_pos(db) -> int:
 def fmt_db(db) -> str:
     return "Off" if db is None else f"{db:+.1f} dB"
 
-
 def _btn_style(on_color=ACCENT):
-    return ("QToolButton, QPushButton { background:#33373e; color:#d6dade; border:1px solid #444a52;"
-            " border-radius:4px; padding:4px 8px; }"
+    return (f"QToolButton, QPushButton {{ background:{theme.SURFACE_2}; color:{theme.TEXT_2};"
+            f" border:1px solid {theme.BORDER_2}; border-radius:6px; padding:5px 10px; font-weight:600; }}"
+            "QToolButton:hover, QPushButton:hover { background:#232a34; }"
             f"QToolButton:checked, QPushButton:checked {{ background:{on_color}; color:white; border-color:{on_color}; }}"
-            "QToolButton:disabled, QPushButton:disabled { color:#666b72; }")
+            "QToolButton:disabled, QPushButton:disabled { color:#4d555f; border-color:#20262f; }")
 
 
 def _section(title: str) -> QLabel:
-    lab = QLabel(title)
-    lab.setStyleSheet("color:#9fb4c8; font-weight:bold; padding:6px 0 2px 0;")
+    lab = QLabel(title.upper())
+    lab.setObjectName("section")
     return lab
+
+
+def _hint(text: str) -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName("hint")
+    lab.setWordWrap(True)
+    return lab
+
+
+def _card() -> QFrame:
+    f = QFrame()
+    f.setObjectName("card")
+    return f
 
 
 class _Bridge(QObject):
@@ -172,6 +190,7 @@ class PanControl(QWidget, Control):
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(-100, 100)
         self.slider.setToolTip("Pan in Main LR (double-click to centre)")
+        self.slider.setStyleSheet("QSlider::sub-page:horizontal { background:transparent; }")
         self.slider.valueChanged.connect(self._moved)
         self.slider.mouseDoubleClickEvent = lambda e: self.slider.setValue(0)
         lay.addWidget(self.slider, 1)
@@ -188,6 +207,170 @@ class PanControl(QWidget, Control):
         self.slider.blockSignals(False)
 
 
+
+
+class PanKnob(QWidget, Control):
+    """A small pan knob for a fader card. Drag up/right for right, down/left for left
+    (Shift for fine), scroll to nudge, double-click to centre."""
+    valueChanged = Signal(int)
+
+    def __init__(self, page, color=ACCENT, param=None):
+        super().__init__()
+        self.page = page
+        self.param = param
+        self.color = QColor(color)
+        self._v = 0
+        self._drag = None
+        self.setFixedHeight(32)
+        self.setMinimumWidth(60)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.SizeAllCursor)
+        self._tip()
+
+    def value(self):
+        return self._v
+
+    def setValue(self, v):
+        v = max(-100, min(100, int(round(v))))
+        if v != self._v:
+            self._v = v
+            self._tip()
+            self.update()
+            self._moved(v)
+
+    def _tip(self):
+        v = self._v
+        self.setToolTip(f"Pan {self.text()} in Main LR.\nDrag to turn, scroll to nudge, double-click to centre.")
+
+    def text(self):
+        v = self._v
+        return "C" if v == 0 else (f"L{-v}" if v < 0 else f"R{v}")
+
+    def set_color(self, color):
+        self.color = QColor(color)
+        self.update()
+
+    def _moved(self, v):
+        if self.param is not None:
+            self.page.send(self.param, cq.pan_to_value(v / 100), self)
+
+    def show(self, value):
+        self._v = 0 if value is None else int(round(cq.value_to_pan(value) * 100))
+        self._tip()
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.isEnabled():
+            self._drag = (e.position(), self._v)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        p0, v0 = self._drag
+        d = (e.position().x() - p0.x()) - (e.position().y() - p0.y())
+        self.setValue(v0 + d * (0.25 if e.modifiers() & Qt.ShiftModifier else 1.0))
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        if self.isEnabled():
+            self.setValue(0)
+
+    def wheelEvent(self, e):
+        if self.isEnabled():
+            self.setValue(self._v + (e.angleDelta().y() / 120) * 5)
+            e.accept()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = self.isEnabled()
+        d = 26
+        x0 = self.width() / 2 - d / 2 - 12
+        rect = QRectF(x0 + 3, 3, d - 6, d - 6)
+        # track arc: 270 degrees, gap at the bottom
+        p.setPen(QPen(QColor("#2b323d"), 3.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(rect, -45 * 16, 270 * 16)
+        col = QColor(self.color) if on else QColor("#4d555f")
+        span = -self._v / 100 * 135
+        if abs(span) < 4:
+            span = -4 if self._v >= 0 else 4
+            if self._v == 0:
+                p.setPen(QPen(col, 3.2, Qt.SolidLine, Qt.RoundCap))
+                p.drawArc(rect, 88 * 16, 4 * 16)
+        if self._v != 0:
+            p.setPen(QPen(col, 3.2, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(rect, 90 * 16, int(span * 16))
+        # pointer
+        c = rect.center()
+        ang = math.radians(90 - self._v / 100 * 135)
+        r = (d - 6) / 2 - 4
+        p.setPen(QPen(QColor(theme.TEXT) if on else QColor("#4d555f"), 2.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(c.x() + math.cos(ang) * 2, c.y() - math.sin(ang) * 2),
+                   QPointF(c.x() + math.cos(ang) * r, c.y() - math.sin(ang) * r))
+        p.setPen(QColor(theme.MUTED) if on else QColor("#4d555f"))
+        f = p.font()
+        f.setPointSizeF(8)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(QRectF(x0 + d + 4, 0, 40, self.height() - 4), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        p.end()
+
+
+class StripMeter(QWidget):
+    """A slim level meter: what arrives from the CQ over USB for this input. The CQ's control
+    protocol sends no meters, so it only moves while the mixer is plugged in by USB."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedWidth(7)
+        self.level = 0.0
+        self.hold = 0.0
+        self.hold_count = 0
+        self.active = False
+        self.setToolTip("Input level arriving over USB (before this fader).\n"
+                        "Plug the CQ into this laptop by USB to see it move.")
+
+    def set_level(self, peak):
+        if peak is None:
+            if self.active or self.level:
+                self.active, self.level, self.hold = False, 0.0, 0.0
+                self.update()
+            return
+        self.active = True
+        db = 20 * math.log10(peak) if peak > 1e-6 else -120
+        lv = max(0.0, min(1.0, (db + 60) / 60))
+        self.level = max(lv, self.level - 0.035)
+        if lv >= self.hold:
+            self.hold, self.hold_count = lv, 30
+        elif self.hold_count > 0:
+            self.hold_count -= 1
+        else:
+            self.hold = max(0.0, self.hold - 0.015)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.INSET))
+        p.drawRoundedRect(QRectF(0, 0, w, h), 2, 2)
+        p.setPen(QPen(QColor("#20262f"), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 2, 2)
+        if self.level > 0:
+            g = QLinearGradient(0, h, 0, 0)
+            g.setColorAt(0.0, QColor("#2ea043"))
+            g.setColorAt(0.6, QColor("#3fb950"))
+            g.setColorAt(0.8, QColor("#d29922"))
+            g.setColorAt(0.95, QColor("#e5534b"))
+            lh = (h - 2) * self.level
+            p.fillRect(QRectF(1.5, h - 1 - lh, w - 3, lh), g)
+        if self.hold > 0.01:
+            y = h - 1 - (h - 2) * self.hold
+            p.fillRect(QRectF(1.5, y, w - 3, 2), QColor("#e3b341"))
+        p.end()
 # ======================================================================= fader strip
 # Colours a fader can take. The first is "no colour" (the type's default).
 STRIP_COLORS = [
@@ -228,6 +411,8 @@ def valid_color(c) -> str | None:
     return None
 
 
+
+
 class Fader(QWidget):
     """A console-style fader with a dB scale. Drag anywhere on it to move it (Shift for fine),
     scroll to nudge, double-click for 0 dB. Clicking doesn't jump, so a stray click can't
@@ -241,7 +426,7 @@ class Fader(QWidget):
         self.narrow = False
         self._drag = None
         self.setMinimumHeight(90)
-        self.setMinimumWidth(50)
+        self.setMinimumWidth(62)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setFocusPolicy(Qt.WheelFocus)
         self.setCursor(Qt.SizeVerCursor)
@@ -272,10 +457,10 @@ class Fader(QWidget):
 
     def _metrics(self):
         small = self._small()
-        r = 10 if small else 13           # handle radius
-        top, bottom = r + 4, r + 4
-        scale_w = 24 if small else 34
-        track_x = scale_w + 8 + r
+        r = 9                              # half the cap's height
+        top, bottom = r + 3, r + 3
+        scale_w = 22 if small else 28
+        track_x = scale_w + 6 + 15
         return r, top, bottom, scale_w, track_x
 
     def _y(self, v):
@@ -325,54 +510,90 @@ class Fader(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r, top, bottom, scale_w, track_x = self._metrics()
         enabled = self.isEnabled()
-        col = QColor(self.color) if enabled else QColor("#5b636e")
-        f = p.font()
+        col = QColor(self.color) if enabled else QColor("#4d555f")
         small = self._small()
-        f.setPointSizeF(7.5 if small else 8.5)
+        f = QFont(p.font())
+        f.setFamilies(["Cascadia Mono", "Consolas", "DejaVu Sans Mono"])
+        f.setPointSizeF(7 if small else 7.5)
         p.setFont(f)
         # scale
         for mark in (SCALE_MARKS_NARROW if small else SCALE_MARKS):
             y = self._y(db_to_pos(mark))
-            p.setPen(QColor("#c9d1d9") if enabled else QColor("#6b737d"))
-            text = "-∞" if mark is None else str(mark)
-            p.drawText(QRectF(0, y - 8, scale_w - 4, 16), Qt.AlignRight | Qt.AlignVCenter, text)
-            p.setPen(QPen(QColor("#8b949e"), 1))
-            p.drawLine(QPointF(scale_w - 2, y), QPointF(scale_w + 4, y))
-        # track
+            p.setPen(QColor(theme.FAINT) if enabled else QColor("#3d444d"))
+            text = "∞" if mark is None else str(mark)
+            p.drawText(QRectF(0, y - 7, scale_w - 7, 14), Qt.AlignRight | Qt.AlignVCenter, text)
+            p.setPen(QPen(QColor("#39414d"), 1))
+            p.drawLine(QPointF(scale_w - 4, y), QPointF(scale_w + 1, y))
+        # slot
         y_top, y_bot = self._y(1000), self._y(0)
         y_val = self._y(self._value)
+        p.setPen(QPen(QColor("#20262f"), 1))
+        p.setBrush(QColor(theme.INSET))
+        p.drawRoundedRect(QRectF(track_x - 3, y_top - 4, 6, y_bot - y_top + 8), 3, 3)
+        glow = QColor(col)
+        glow.setAlpha(110 if enabled else 50)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#3a414b"))
-        p.drawRoundedRect(QRectF(track_x - 3, y_top - 2, 6, y_bot - y_top + 4), 3, 3)
-        fill = QColor(col)
-        fill.setAlpha(200 if enabled else 120)
-        p.setBrush(fill)
-        p.drawRoundedRect(QRectF(track_x - 3, y_val, 6, y_bot - y_val + 2), 3, 3)
-        # handle
+        p.setBrush(glow)
+        p.drawRoundedRect(QRectF(track_x - 1, y_val, 2, max(0, y_bot - y_val)), 1, 1)
+        # cap: brushed-metal look with the strip's colour as its line
+        cw, ch = 30, r * 2
+        cap = QRectF(track_x - cw / 2, y_val - ch / 2, cw, ch)
+        p.setBrush(QColor(0, 0, 0, 110))
+        p.drawRoundedRect(cap.translated(0, 2), 3, 3)
+        g = QLinearGradient(0, cap.top(), 0, cap.bottom())
+        if enabled:
+            g.setColorAt(0.0, QColor("#eef1f4"))
+            g.setColorAt(0.45, QColor("#a3abb5"))
+            g.setColorAt(0.5, QColor("#737b85"))
+            g.setColorAt(1.0, QColor("#bcc3cb"))
+        else:
+            g.setColorAt(0.0, QColor("#5b626b"))
+            g.setColorAt(1.0, QColor("#3d434b"))
+        p.setBrush(g)
+        p.setPen(QPen(QColor(0, 0, 0, 120), 1))
+        p.drawRoundedRect(cap, 3, 3)
+        p.setPen(Qt.NoPen)
         p.setBrush(col)
-        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
-        p.drawEllipse(QPointF(track_x, y_val), r, r)
-        p.setPen(QPen(QColor(255, 255, 255, 160), 1))
-        p.drawLine(QPointF(track_x - r + 3, y_val), QPointF(track_x + r - 3, y_val))
+        p.drawRoundedRect(QRectF(cap.left() + 3, y_val - 1, cw - 6, 2), 1, 1)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(theme.ACCENT_HI), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(cap.adjusted(-2, -2, 2, 2), 4, 4)
         p.end()
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        self.update()
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self.update()
 
 
 class StripLevel(QWidget, Control):
-    """The dB readout and fader of a strip."""
+    """The dB readout and fader of a strip, with an optional level meter beside the fader."""
 
-    def __init__(self, page, color, param=None):
+    def __init__(self, page, color, param=None, meter=False):
         super().__init__()
         self.page = page
         self.param = param
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(2)
+        lay.setSpacing(4)
         self.db = QLabel("–")
         self.db.setAlignment(Qt.AlignCenter)
+        self.db.setFixedHeight(22)
         lay.addWidget(self.db)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 4, 2, 4)
+        row.setSpacing(2)
         self.fader = Fader(color)
         self.fader.valueChanged.connect(self._moved)
-        lay.addWidget(self.fader, 1)
+        row.addWidget(self.fader, 1)
+        self.meter = StripMeter() if meter else None
+        if self.meter:
+            row.addWidget(self.meter)
+        lay.addLayout(row, 1)
         self.set_color(color)
 
     # the Channel page and Sends To code use .slider like LevelControl
@@ -382,11 +603,13 @@ class StripLevel(QWidget, Control):
 
     def set_color(self, color):
         self.fader.set_color(color)
-        self.db.setStyleSheet(f"color:{color}; font-size:13px; font-weight:bold; font-family:Consolas, monospace;")
+        self.db.setStyleSheet(f"QLabel {{ color:{color}; font-size:11.5px; font-family:{theme.MONO};"
+                              f" background:{theme.INSET}; border:1px solid #20262f; border-radius:5px;"
+                              " margin:0 6px; }")
 
     def _moved(self, pos):
         db = pos_to_db(pos)
-        self.db.setText(fmt_db(db).replace("+", "") if db is not None else "-∞")
+        self.db.setText("-∞" if db is None else f"{db:+.1f}")
         if self.param is not None:
             self.page.send(self.param, cq.db_to_value(db), self)
 
@@ -398,14 +621,28 @@ class StripLevel(QWidget, Control):
         else:
             db = cq.value_to_db(value)
             self.fader.setValue(db_to_pos(db))
-            self.db.setText("-∞" if db is None else fmt_db(db).replace("+", ""))
+            self.db.setText("-∞" if db is None else f"{db:+.1f}")
         self.fader.blockSignals(False)
 
 
+def strip_badge(key: str) -> str:
+    """The short tag in a fader card's corner: 1-16 for inputs, ST1, USB, FX2, LR, Out3, DCA1…"""
+    if key.startswith("ip"):
+        return key[2:]
+    if key.startswith("m-"):
+        rest = key[2:]
+        if rest == "mainlr":
+            return "LR"
+        if rest.startswith("out"):
+            return "OUT" + rest[3:]
+        return rest.upper()
+    return key.upper()
+
+
 class Strip(QFrame):
-    """One fader card: your name and colour, the channel it is, dB, (pan), fader, mute.
-    Click the name to open the channel on the CHANNEL page; right-click (or the ✎ button)
-    to rename or colour it."""
+    """One fader card: a header in your colour with the channel number and your name, pan,
+    dB, fader (with a level meter on inputs), MUTE and SEL. Click the name or SEL to open the
+    channel; right-click the header (or press ✎) to rename or colour it."""
 
     def __init__(self, page, key, default_label, source=None, with_pan=True, mute=True):
         super().__init__()
@@ -421,46 +658,80 @@ class Strip(QFrame):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menu(self.mapToGlobal(pos)))
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(5, 3, 5, 5)
-        lay.setSpacing(2)
-        self.band = QFrame()
-        self.band.setFixedHeight(4)
-        lay.addWidget(self.band)
+        lay.setContentsMargins(0, 0, 0, 6)
+        lay.setSpacing(3)
+
+        self.head = QFrame()
+        self.head.setObjectName("head")
+        self.head.setFixedHeight(28)
+        hl = QHBoxLayout(self.head)
+        hl.setContentsMargins(6, 0, 2, 0)
+        hl.setSpacing(5)
+        self.badge = QLabel(strip_badge(key))
+        self.badge.setAlignment(Qt.AlignCenter)
+        self.badge.setMinimumWidth(20)
+        hl.addWidget(self.badge)
         self.name = QPushButton()
         self.name.setFlat(True)
         self.name.setCursor(Qt.PointingHandCursor)
-        self.name.setToolTip("Click to open this channel. Right-click to rename or colour it.")
         self.name.clicked.connect(lambda: page.open_channel(self.source) if self.source else None)
         self.name.setContextMenuPolicy(Qt.CustomContextMenu)
         self.name.customContextMenuRequested.connect(lambda pos: self.menu(self.name.mapToGlobal(pos)))
-        lay.addWidget(self.name)
-        sub = QHBoxLayout()
-        sub.setSpacing(2)
-        self.sub = QLabel(default_label)
-        self.sub.setAlignment(Qt.AlignCenter)
-        self.sub.setStyleSheet("color:#8b949e; font-size:11px;")
-        sub.addWidget(self.sub, 1)
+        self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        hl.addWidget(self.name, 1)
         self.edit_btn = QToolButton()
         self.edit_btn.setText("✎")
         self.edit_btn.setAutoRaise(True)
         self.edit_btn.setToolTip("Rename or colour this fader")
-        self.edit_btn.setStyleSheet("QToolButton { color:#8b949e; border:0; } QToolButton:hover { color:white; }")
+        self.edit_btn.setStyleSheet(f"QToolButton {{ color:{theme.FAINT}; border:0; background:transparent;"
+                                    " padding:0 3px; } QToolButton:hover { color:white; }")
         self.edit_btn.clicked.connect(lambda: self.menu(self.edit_btn.mapToGlobal(self.edit_btn.rect().bottomLeft())))
-        sub.addWidget(self.edit_btn)
-        lay.addLayout(sub)
-        self.pan = PanControl(page) if with_pan else None
+        hl.addWidget(self.edit_btn)
+        self.edit_btn.setVisible(False)     # shows while the pointer is on the card
+        self.head.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.head.customContextMenuRequested.connect(lambda pos: self.menu(self.head.mapToGlobal(pos)))
+        lay.addWidget(self.head)
+        # kept for callers that show the channel's own name under yours
+        self.sub = QLabel(default_label)
+        self.sub.hide()
+
+        body = QVBoxLayout()
+        body.setContentsMargins(6, 0, 6, 0)
+        body.setSpacing(3)
+        self.pan = PanKnob(page, self.color()) if with_pan else None
         if self.pan:
-            lay.addWidget(self.pan)
-        self.level = StripLevel(page, self.color())
-        lay.addWidget(self.level, 1)
+            body.addWidget(self.pan)
+        self.level = StripLevel(page, self.color(), meter=key.startswith("ip"))
+        body.addWidget(self.level, 1)
+        btns = QHBoxLayout()
+        btns.setSpacing(5)
         self.mute = ToggleControl(page, "MUTE", on_text="MUTED") if mute else None
         if self.mute:
- 
             self.mute.setMinimumHeight(28)
-            lay.addWidget(self.mute)
-        else:
-            lay.addSpacing(28)          # keep faders level with the strips that have a mute
+            self.mute.setStyleSheet(self._button_qss(theme.BAD, glow=True))
+            btns.addWidget(self.mute, 3)
+        self.sel = None
+        if source is not None:
+            self.sel = QPushButton("SEL")
+            self.sel.setMinimumHeight(28)
+            self.sel.setToolTip("Open this channel: its pan, Main LR level and every send")
+            self.sel.setStyleSheet(self._button_qss(theme.ACCENT))
+            self.sel.clicked.connect(lambda: page.open_channel(self.source))
+            btns.addWidget(self.sel, 2)
+        if not self.mute and not self.sel:
+            btns.addSpacing(28)
+        body.addLayout(btns)
+        lay.addLayout(body, 1)
         self.set_narrow(True)
+
+    @staticmethod
+    def _button_qss(on, glow=False):
+        return (f"QToolButton, QPushButton {{ background:#212833; border:1px solid {theme.BORDER_2}; border-radius:6px;"
+                f" color:{theme.MUTED}; font-weight:700; font-size:11px; padding:3px 2px; }}"
+                "QToolButton:hover, QPushButton:hover { color:white; background:#283040; }"
+                f"QToolButton:checked, QPushButton:checked {{ background:{on}; border-color:{theme.mix(on, '#ffffff', 0.25)};"
+                " color:white; }"
+                "QToolButton:disabled, QPushButton:disabled { color:#3d444d; border-color:#20262f; background:#1a1f26; }")
 
     def controls(self):
         return [c for c in (self.pan, self.level, self.mute) if c is not None]
@@ -472,7 +743,7 @@ class Strip(QFrame):
         return display_name(self.custom_name, self.track_name, self.default_label)
 
     def set_narrow(self, on):
-        """Strips share the width of the page; `on` only shrinks the name a little."""
+        """Strips share the width of the page."""
         self.narrow = on
         self.setMinimumWidth(72)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -480,26 +751,33 @@ class Strip(QFrame):
 
     def _fit_name(self):
         fm = QFontMetrics(self.name.font())
-        self.name.setText(fm.elidedText(self.label(), Qt.ElideRight, max(40, self.width() - 16)))
+        room = max(30, self.name.width() - 4)
+        self.name.setText(fm.elidedText(self.label(), Qt.ElideRight, room))
         self.name.setToolTip(f"{self.label()}  ({self.default_label})\n"
                              "Click to open this channel. Right-click to rename or colour it.")
 
     def refresh(self):
-        text = self.label()
-        self.name.setStyleSheet("QPushButton { color:#f0f3f6; font-weight:bold; font-size:%dpx; border:0;"
-                                " text-align:center; }" % (13 if self.narrow else 15))
-        self.sub.setText(self.default_label if text != self.default_label else " ")
-        self._fit_name()
         col = self.color()
-        self.band.setStyleSheet(f"background:{col}; border-radius:2px;")
+        self.name.setStyleSheet("QPushButton { color:#f0f3f6; font-weight:700; font-size:12.5px; border:0;"
+                                " background:transparent; text-align:left; padding:0; }"
+                                "QPushButton:hover { color:white; text-decoration:underline; }")
+        self.badge.setStyleSheet(f"QLabel {{ background:{col}; color:{theme.readable_on(col)}; border-radius:4px;"
+                                 " font-size:10px; font-weight:800; padding:1px 4px; }")
+        self.head.setStyleSheet(f"#head {{ border:0; border-bottom:2px solid {col};"
+                                "border-top-left-radius:8px; border-top-right-radius:8px;"
+                                " background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+                                f" stop:0 {theme.mix('#1a1f27', col, 0.32)}, stop:1 #1a1f27); }}")
+        self._fit_name()
         self.level.set_color(col)
+        if self.pan:
+            self.pan.set_color(col)
         self.set_selected(self.selected)
 
     def set_selected(self, on):
         self.selected = on
-        border = self.color() if on else "#3a414b"
-        self.setStyleSheet(f"#strip {{ background:#22272e; border:{2 if on else 1}px solid {border};"
-                           " border-radius:10px; }")
+        border = self.color() if on else "#262d38"
+        self.setStyleSheet(f"#strip {{ border:{2 if on else 1}px solid {border}; border-radius:9px;"
+                           " background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1a1f27, stop:1 #151a21); }")
 
     def menu(self, at):
         m = QMenu(self)
@@ -555,7 +833,18 @@ class Strip(QFrame):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._fit_name()
+        QTimer.singleShot(0, self._fit_name)     # after the name button has its new width
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.edit_btn.setVisible(True)
+        QTimer.singleShot(0, self._fit_name)
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.edit_btn.setVisible(False)
+        QTimer.singleShot(0, self._fit_name)
+
 
 
 # ======================================================================= the page
@@ -577,8 +866,17 @@ MIXER_ONLY_ALL = [
 ]
 
 
+VIEW_NAMES = ["Inputs 1–16", "ST · USB · BT · FX", "Outputs", "DCAs", "Channel", "FX units"]
+MIX_COLORS = {"Main LR": "#e6edf3", "Out 1": "#6cb6ff", "Out 2": "#6cb6ff", "Out 3": "#39c5bb",
+              "Out 4": "#39c5bb", "Out 5": "#b083f0", "Out 6": "#b083f0", "FX 1": "#57ab5a",
+              "FX 2": "#57ab5a", "FX 3": "#57ab5a", "FX 4": "#57ab5a"}
+
+
 class MixerPage(QWidget):
-    PAGES = ["HOME", "FADER", "CHANNEL", "FX", "CONFIG"]
+    PAGES = ["HOME", "FADER", "CHANNEL", "FX", "CONFIG"]      # pages of self.stack
+    connection_changed = Signal(bool, str)     # connected?, text for the top bar
+    strips_recolored = Signal()                # a fader's name or colour changed
+    audio_settings_requested = Signal()
 
     def __init__(self, track_names=None, parent=None):
         super().__init__(parent)
@@ -593,31 +891,58 @@ class MixerPage(QWidget):
         self.mix = "Main LR"
         self.selected = SOURCE_BY_KEY["ip1"]
         self.controls: list[Control] = []
+        self.section = "mixer"
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(6, 6, 6, 6)
-        outer.setSpacing(6)
-        outer.addLayout(self._build_connect_bar())
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # page buttons
-        nav = QHBoxLayout()
-        nav.setSpacing(2)
-        self.page_group = QButtonGroup(self)
-        self.page_group.setExclusive(True)
-        for i, name in enumerate(self.PAGES):
+        # the row under the top bar: which faders (or the Channel / FX pages) to show
+        self.sub_bar = QFrame()
+        self.sub_bar.setObjectName("subbar")
+        self.sub_bar.setFixedHeight(44)
+        self.sub_bar.setStyleSheet(f"#subbar {{ background:#11151b; border-bottom:1px solid #1d232c; }}"
+                                   + theme.tray_style())
+        sb = QHBoxLayout(self.sub_bar)
+        sb.setContentsMargins(14, 0, 14, 0)
+        sb.setSpacing(10)
+        tray = QFrame()
+        tray.setObjectName("tray")
+        tray.setFixedHeight(32)
+        tl = QHBoxLayout(tray)
+        tl.setContentsMargins(2, 2, 2, 2)
+        tl.setSpacing(2)
+        self.view_group = QButtonGroup(self)
+        self.view_group.setExclusive(True)
+        self.view_buttons = []
+        for i, name in enumerate(VIEW_NAMES):
+            if i == 4:
+                gap = QFrame()
+                gap.setFixedSize(1, 18)
+                gap.setStyleSheet(f"background:{theme.BORDER_2};")
+                tl.addSpacing(4)
+                tl.addWidget(gap)
+                tl.addSpacing(4)
             b = QPushButton(name)
             b.setCheckable(True)
-            b.setMinimumHeight(40)
-            b.setStyleSheet("QPushButton { background:#2b2f36; color:#d6dade; border:0; font-size:14px;"
-                            " letter-spacing:1px; }"
-                            f"QPushButton:checked {{ background:{DARK}; color:{ACCENT}; border-bottom:3px solid {ACCENT}; }}")
-            self.page_group.addButton(b, i)
-            nav.addWidget(b, 1)
-        self.page_group.idClicked.connect(self._show_page)
-        outer.addLayout(nav)
+            b.setStyleSheet(theme.segmented_style(compact=True))
+            self.view_buttons.append(b)
+            self.view_group.addButton(b, i)
+            tl.addWidget(b)
+        self.view_group.idClicked.connect(self._show_view)
+        sb.addWidget(tray)
+        sb.addStretch(1)
+        self.live_hint = QLabel("Changes here change the live sound straight away · "
+                                "Right-click a name to rename or colour it")
+        self.live_hint.setObjectName("hint")
+        self.live_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.live_hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sb.addWidget(self.live_hint)
+        outer.addWidget(self.sub_bar)
 
         body = QHBoxLayout()
-        body.setSpacing(6)
+        body.setContentsMargins(14, 10, 14, 10)
+        body.setSpacing(10)
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_home())
         self.stack.addWidget(self._build_fader())
@@ -625,25 +950,27 @@ class MixerPage(QWidget):
         self.stack.addWidget(self._build_fx())
         self.stack.addWidget(self._build_config())
         body.addWidget(self.stack, 1)
-        body.addWidget(self._build_sends_to())
+        self.sends_col = self._build_sends_to()
+        body.addWidget(self.sends_col)
         outer.addLayout(body, 1)
 
-        self.note = QLabel("Changes here change the live sound straight away. "
-                           "Moving a fader on the CQ or in the CQ app updates this page.")
-        self.note.setStyleSheet("color:#9aa0a6;")
-        outer.addWidget(self.note)
-
-        self.page_group.button(1).setChecked(True)
-        self._show_page(1)
         self._how_changed(0)
         self._style_channel_buttons()
         self._set_mix("Main LR")
         self.select_channel(self.selected)
         self._set_enabled(False)
+        last = self.qs.value("fader_page", 0)
+        try:
+            last = int(last)
+        except (TypeError, ValueError):
+            last = 0
+        self._show_view(last if 0 <= last < len(FADER_PAGES) else 0, save=False)
+        self.show_section("mixer")
 
     # ------------------------------------------------------------------ building
     def _build_connect_bar(self):
         bar = QHBoxLayout()
+        bar.setSpacing(8)
         bar.addWidget(QLabel("Connect by"))
         self.how = QComboBox()
         self.how.addItems(["Network (Wi-Fi / Ethernet)", "USB MIDI"])
@@ -652,78 +979,91 @@ class MixerPage(QWidget):
         self.ip = QLineEdit(self.qs.value("cq_ip", ""))
         self.ip.setPlaceholderText("Mixer IP address, e.g. 192.168.1.70")
         self.ip.setFixedWidth(230)
+        self.ip.returnPressed.connect(lambda: None if self.conn.connected else self._toggle_connect())
         bar.addWidget(self.ip)
         self.midi_port = QComboBox()
         self.midi_port.setMinimumWidth(220)
         bar.addWidget(self.midi_port)
         self.connect_btn = QPushButton("Connect")
+        self.connect_btn.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT_HI};"
+                                       " color:white; font-weight:600; padding:6px 18px; }")
         self.connect_btn.clicked.connect(self._toggle_connect)
         bar.addWidget(self.connect_btn)
         self.refresh_btn = QPushButton("Read from mixer")
         self.refresh_btn.setToolTip("Ask the mixer for its current faders, mutes, pans and sends")
         self.refresh_btn.clicked.connect(self.request_all)
         bar.addWidget(self.refresh_btn)
-        self.status = QLabel("Not connected")
-        self.status.setStyleSheet("color:#9aa0a6; padding-left:8px;")
-        bar.addWidget(self.status, 1)
+        bar.addStretch(1)
         return bar
 
     def _register(self, *ctrls):
         self.controls.extend(ctrls)
 
-    # ---- HOME
+    # ---- SCENES (the CQ app's HOME page)
     def _build_home(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(_section("Scenes"))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Scene"))
-        self.scene = QSpinBox()
-        self.scene.setRange(1, 100)
-        row.addWidget(self.scene)
-        self.scene_btn = QPushButton("Recall scene")
-        self.scene_btn.setStyleSheet(_btn_style())
-        self.scene_btn.clicked.connect(lambda: self._recall_scene(self.scene.value()))
-        row.addWidget(self.scene_btn)
-        row.addStretch(1)
-        lay.addLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("Scenes"))
         grid = QGridLayout()
+        grid.setSpacing(8)
         self.scene_quick = []
         for n in range(1, 11):
             b = QPushButton(f"Scene {n}")
-            b.setMinimumHeight(44)
-            b.setStyleSheet(_btn_style())
+            b.setMinimumHeight(54)
+            b.setStyleSheet(_btn_style() + "QPushButton { font-size:14px; }")
             b.clicked.connect(lambda _=False, n=n: self._recall_scene(n))
             grid.addWidget(b, (n - 1) // 5, (n - 1) % 5)
             self.scene_quick.append(b)
-        lay.addLayout(grid)
-        hint = QLabel("Recall only. Save and name scenes on the mixer or in the CQ app.")
-        hint.setStyleSheet("color:#9aa0a6;")
-        lay.addWidget(hint)
-
-        lay.addWidget(_section("Soft keys"))
+        cl.addLayout(grid)
         row = QHBoxLayout()
+        row.addWidget(QLabel("Other scene"))
+        self.scene = QSpinBox()
+        self.scene.setRange(1, 100)
+        row.addWidget(self.scene)
+        self.scene_btn = QPushButton("Recall")
+        self.scene_btn.setStyleSheet(_btn_style())
+        self.scene_btn.clicked.connect(lambda: self._recall_scene(self.scene.value()))
+        row.addWidget(self.scene_btn)
+        row.addSpacing(12)
+        row.addWidget(_hint("Recall only. Save and name scenes on the mixer or in the CQ app."), 1)
+        cl.addLayout(row)
+        lay.addWidget(card)
+
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("Soft keys"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
         self.soft_keys = []
         for n in range(1, 4):
             b = QPushButton(f"Soft key {n}")
-            b.setMinimumHeight(44)
-            b.setStyleSheet(_btn_style())
+            b.setMinimumHeight(54)
+            b.setMinimumWidth(150)
+            b.setStyleSheet(_btn_style() + "QPushButton { font-size:14px; }")
             b.pressed.connect(lambda n=n: self._soft_key(n, True))
             b.released.connect(lambda n=n: self._soft_key(n, False))
             row.addWidget(b)
             self.soft_keys.append(b)
         row.addStretch(1)
-        lay.addLayout(row)
-        hint = QLabel("Each key does whatever it's assigned to on the mixer (CONFIG > CONTROL & NETWORK > Soft Controls).")
-        hint.setStyleSheet("color:#9aa0a6;")
-        lay.addWidget(hint)
+        cl.addLayout(row)
+        cl.addWidget(_hint("Each key does whatever it's assigned to on the mixer "
+                           "(CONFIG > CONTROL & NETWORK > Soft Controls)."))
+        lay.addWidget(card)
 
-        lay.addWidget(_section("Recording"))
-        rec = QLabel("Multitrack recording to this laptop is on the Record & Play tab: every CQ input arrives "
-                     "over USB as its own track. The mixer's own SD card recorder can't be started from here.")
-        rec.setWordWrap(True)
-        rec.setStyleSheet("color:#c8ccd0;")
-        lay.addWidget(rec)
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("Recording"))
+        cl.addWidget(_hint("Multitrack recording to this laptop is on the Record page: every CQ input arrives "
+                           "over USB as its own track. The mixer's own SD card recorder can't be started from here."))
+        lay.addWidget(card)
         lay.addStretch(1)
         return w
 
@@ -731,30 +1071,7 @@ class MixerPage(QWidget):
     def _build_fader(self):
         """Faders in two rows of 8 that fit the window without scrolling. Inputs 1-8 sit
         on top and 9-16 below; the other faders are on their own pages of the same layout."""
-        w = QWidget()
-        outer = QVBoxLayout(w)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(4)
-
-        top = QHBoxLayout()
-        top.setSpacing(4)
         self.fader_pages = QStackedWidget()
-        self.fader_page_group = QButtonGroup(self)
-        self.fader_page_group.setExclusive(True)
-        for i, name in enumerate(FADER_PAGES):
-            b = QPushButton(name)
-            b.setCheckable(True)
-            b.setMinimumHeight(30)
-            b.setStyleSheet(_btn_style())
-            self.fader_page_group.addButton(b, i)
-            top.addWidget(b)
-        self.fader_page_group.idClicked.connect(self._show_fader_page)
-        tip = QLabel("Right-click a fader's name (or press ✎) to rename or colour it.")
-        tip.setStyleSheet("color:#9aa0a6; padding-left:8px;")
-        top.addWidget(tip, 1)
-        outer.addLayout(top)
-        outer.addWidget(self.fader_pages, 1)
-
         self.strips: dict[str, Strip] = {}
         self.all_strips: list[Strip] = []
 
@@ -762,7 +1079,7 @@ class MixerPage(QWidget):
             pw = QWidget()
             grid = QGridLayout(pw)
             grid.setContentsMargins(0, 0, 0, 0)
-            grid.setSpacing(5)
+            grid.setSpacing(8)
             for c in range(8):
                 grid.setColumnStretch(c, 1)
                 grid.setColumnMinimumWidth(c, 72)
@@ -813,44 +1130,37 @@ class MixerPage(QWidget):
             st.mute.param = cq.dca_mute_param(n)
             add(grid, st, 0, n - 1)
             self.dca_strips.append(st)
-        self.mg_box = QWidget()
+        self.mg_box = _card()
         mg = QVBoxLayout(self.mg_box)
-        mg.setContentsMargins(0, 0, 0, 0)
+        mg.setContentsMargins(16, 12, 16, 14)
         mg.addWidget(_section("Mute groups"))
         mgrow = QHBoxLayout()
+        mgrow.setSpacing(8)
         self.mute_groups = []
         for n in range(1, 5):
-            b = ToggleControl(self, f"MGrp {n}", cq.mute_group_param(n))
+            b = ToggleControl(self, f"Mute group {n}", cq.mute_group_param(n))
             b.setMinimumHeight(56)
             mgrow.addWidget(b)
             self.mute_groups.append(b)
             self._register(b)
         mg.addLayout(mgrow)
-        note = QLabel("Which channels each DCA and mute group holds is set on the mixer "
-                      "(CONFIG > CONTROL & NETWORK).")
-        note.setWordWrap(True)
-        note.setStyleSheet("color:#9aa0a6;")
-        mg.addWidget(note)
+        mg.addWidget(_hint("Which channels each DCA and mute group holds is set on the mixer "
+                           "(CONFIG > CONTROL & NETWORK)."))
         mg.addStretch(1)
         grid.addWidget(self.mg_box, 1, 0, 1, 4)
-
-        last = self.qs.value("fader_page", 0)
-        try:
-            last = int(last)
-        except (TypeError, ValueError):
-            last = 0
-        self._show_fader_page(last if 0 <= last < len(FADER_PAGES) else 0, save=False)
-        return w
+        return self.fader_pages
 
     # ---- CHANNEL (the CQ app's PROCESSING page, limited to what the protocol reaches)
     def _build_channel(self):
         w = QWidget()
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
         self.ch_buttons: dict[str, QPushButton] = {}
         pick = QWidget()
         pl = QHBoxLayout(pick)
         pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(3)
+        pl.setSpacing(4)
         for src in cq.SOURCES:
             b = QPushButton(src.label)
             b.setCheckable(True)
@@ -863,32 +1173,37 @@ class MixerPage(QWidget):
         ps.setWidget(pick)
         ps.setWidgetResizable(True)
         ps.setFrameShape(QFrame.NoFrame)
-        ps.setFixedHeight(52)
+        ps.setFixedHeight(48)
         ps.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         lay.addWidget(ps)
         self.ch_title = QLabel("")
-        self.ch_title.setStyleSheet("font-size:18px; font-weight:bold;")
+        self.ch_title.setStyleSheet(f"font-size:20px; font-weight:700; color:{theme.TEXT};")
         lay.addWidget(self.ch_title)
 
         cols = QHBoxLayout()
+        cols.setSpacing(10)
         # left: main mix
-        left = QVBoxLayout()
+        lw = _card()
+        left = QVBoxLayout(lw)
+        left.setContentsMargins(12, 10, 12, 12)
         left.addWidget(_section("Main LR"))
         self.ch_level = StripLevel(self, ACCENT)
         self.ch_pan = PanControl(self)
-        self.ch_mute = ToggleControl(self)
+        self.ch_mute = ToggleControl(self, "MUTE", on_text="MUTED")
+        self.ch_mute.setStyleSheet(Strip._button_qss(theme.BAD))
+        self.ch_mute.setMinimumHeight(34)
         left.addWidget(self.ch_pan)
         left.addWidget(self.ch_level, 1)
         left.addWidget(self.ch_mute)
         self._register(self.ch_level, self.ch_pan, self.ch_mute)
-        lw = QFrame()
-        lw.setLayout(left)
-        lw.setFixedWidth(180)
-        lw.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:6px; }}")
+        lw.setFixedWidth(190)
         cols.addWidget(lw)
 
         # middle: sends
-        mid = QVBoxLayout()
+        mw = _card()
+        mid = QVBoxLayout(mw)
+        mid.setContentsMargins(16, 10, 16, 12)
+        mid.setSpacing(6)
         mid.addWidget(_section("Sends (monitor mixes and effects)"))
         self.ch_sends: dict[str, LevelControl] = {}
         for mix in OUT_MIXES + FX_MIXES:
@@ -896,19 +1211,15 @@ class MixerPage(QWidget):
             mid.addWidget(c)
             self.ch_sends[mix] = c
             self._register(c)
-        hint = QLabel("Whether a send is pre- or post-fader is set per output on the mixer "
-                      "(CONFIG > OUTPUTS > Input Send Levels).")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#9aa0a6;")
-        mid.addWidget(hint)
+        mid.addWidget(_hint("Whether a send is pre- or post-fader is set per output on the mixer "
+                            "(CONFIG > OUTPUTS > Input Send Levels)."))
         mid.addStretch(1)
-        mw = QFrame()
-        mw.setLayout(mid)
-        mw.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:6px; }}")
         cols.addWidget(mw, 2)
 
         # right: what has to be done on the desk
-        right = QVBoxLayout()
+        rw = _card()
+        right = QVBoxLayout(rw)
+        right.setContentsMargins(14, 10, 14, 12)
         right.addWidget(_section("Set on the mixer"))
         for name in ["Gain", "48V", "Polarity", "HPF", "Gate", "PEQ", "Compressor"]:
             b = QPushButton(name)
@@ -916,16 +1227,10 @@ class MixerPage(QWidget):
             b.setMinimumHeight(34)
             b.setStyleSheet(_btn_style())
             right.addWidget(b)
-        why = QLabel("Allen & Heath's remote control protocol doesn't include these, so set them on the "
-                     "CQ or in the CQ app.")
-        why.setWordWrap(True)
-        why.setStyleSheet("color:#9aa0a6;")
-        right.addWidget(why)
+        right.addWidget(_hint("Allen & Heath's remote control protocol doesn't include these, so set them on the "
+                              "CQ or in the CQ app."))
         right.addStretch(1)
-        rw = QFrame()
-        rw.setLayout(right)
         rw.setFixedWidth(220)
-        rw.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:6px; }}")
         cols.addWidget(rw)
         lay.addLayout(cols, 1)
         return w
@@ -934,28 +1239,32 @@ class MixerPage(QWidget):
     def _build_fx(self):
         w = QWidget()
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
         row = QHBoxLayout()
+        row.setSpacing(10)
         self.fx_units = []
         for k in range(1, 5):
-            box = QFrame()
-            box.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:6px; }}")
+            box = _card()
             bl = QVBoxLayout(box)
+            bl.setContentsMargins(14, 10, 14, 12)
             t = QLabel(f"FX unit {k}")
-            t.setStyleSheet("font-size:16px; font-weight:bold;")
+            t.setStyleSheet(f"font-size:15px; font-weight:700; color:{theme.TEXT};")
             bl.addWidget(t)
             cols = QHBoxLayout()
             send = QVBoxLayout()
-            send.addWidget(QLabel("Send level"))
+            send.addWidget(_section("Send"))
             sc = LevelControl(self, cq.master_level_param(f"FX {k}"))
             send.addWidget(sc, 1)
             ret = QVBoxLayout()
-            ret.addWidget(QLabel("Level to LR"))
+            ret.addWidget(_section("To LR"))
             rc = LevelControl(self, cq.level_param(SOURCE_BY_KEY[f"fx{k}"], "Main LR"))
             ret.addWidget(rc, 1)
             cols.addLayout(send)
             cols.addLayout(ret)
             bl.addLayout(cols, 1)
-            mute = ToggleControl(self, "MUTE", cq.mute_param(SOURCE_BY_KEY[f"fx{k}"]))
+            mute = ToggleControl(self, "MUTE", cq.mute_param(SOURCE_BY_KEY[f"fx{k}"]), on_text="MUTED")
+            mute.setStyleSheet(Strip._button_qss(theme.BAD))
             bl.addWidget(mute)
             self._register(sc, rc, mute)
             self.fx_units.append(mute)
@@ -968,99 +1277,153 @@ class MixerPage(QWidget):
         self.mute_all_fx.setStyleSheet(_btn_style(MUTE_RED))
         self.mute_all_fx.toggled.connect(lambda on: [m.setChecked(on) for m in self.fx_units])
         bottom.addWidget(self.mute_all_fx)
-        hint = QLabel("Choose which channels go to each effect with the FX buttons in the Sends To column. "
-                      "The effect type and its settings are set on the mixer or in the CQ app.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#9aa0a6;")
-        bottom.addWidget(hint, 1)
+        bottom.addWidget(_hint("Choose which channels go to each effect with the FX buttons in the Sends To list. "
+                               "The effect type and its settings are set on the mixer or in the CQ app."), 1)
         lay.addLayout(bottom)
         return w
 
-    # ---- CONFIG
+    # ---- SETUP (connecting, plus what has to be set on the mixer)
     def _build_config(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(_section("Connecting this laptop to the CQ"))
-        t = QLabel("Network: plug the CQ's network port into the church router, or join the same Wi-Fi, and type "
-                   "the IP address shown on the mixer (CONFIG > CONTROL & NETWORK > Network) in the bar above. "
-                   "Only one remote connection works at a time on the network port, so close other "
-                   "control software first if it won't connect.\n\n"
-                   "USB: with the USB cable used for recording, pick \"USB MIDI\" above.")
-        t.setWordWrap(True)
-        lay.addWidget(t)
-        lay.addWidget(_section("Settings for multitrack recording (set on the mixer)"))
-        t = QLabel("CONFIG > USB / SD:  Stream Mode = Multitrack,  Sample Rate = 48 kHz or 96 kHz (match GH Studio's "
-                   "Settings).  Source Point decides whether tracks are recorded before or after the mixer's "
-                   "processing.  Channels 1-16 are the inputs; 17-24 follow the Channel Assignment there "
-                   "(default ST IN, Out 3/4, Out 5/6, Main LR).")
-        t.setWordWrap(True)
-        lay.addWidget(t)
-        lay.addWidget(_section("What GH Studio can't change on the CQ"))
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(10)
+
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("Connect to the CQ-18T"))
+        cl.addLayout(self._build_connect_bar())
+        self.status = QLabel("Not connected")
+        self.status.setStyleSheet(f"color:{theme.MUTED};")
+        cl.addWidget(self.status)
+        cl.addWidget(_hint("Network: plug the CQ's network port into the church router, or join the same Wi-Fi, and "
+                           "type the IP address shown on the mixer (CONFIG > CONTROL & NETWORK > Network). Only one "
+                           "remote connection works at a time on the network port, so close other control software "
+                           "first if it won't connect. USB: with the USB cable used for recording, pick \"USB MIDI\"."))
+        lay.addWidget(card)
+
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("Recording over USB"))
+        row = QHBoxLayout()
+        b = QPushButton("Audio and recording settings…")
+        b.clicked.connect(self.audio_settings_requested.emit)
+        row.addWidget(b)
+        row.addStretch(1)
+        cl.addLayout(row)
+        cl.addWidget(_hint("On the mixer, CONFIG > USB / SD:  Stream Mode = Multitrack,  Sample Rate = 48 kHz or 96 kHz "
+                           "(match GH Studio's settings).  Source Point decides whether tracks are recorded before or "
+                           "after the mixer's processing.  Channels 1-16 are the inputs; 17-24 follow the Channel "
+                           "Assignment there (default ST IN, Out 3/4, Out 5/6, Main LR)."))
+        lay.addWidget(card)
+
+        card = _card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 14)
+        cl.addWidget(_section("What GH Studio can't change on the CQ"))
         grid = QGridLayout()
+        grid.setVerticalSpacing(6)
         for r, (k, v) in enumerate(MIXER_ONLY_ALL):
             a = QLabel(k)
-            a.setStyleSheet("font-weight:bold;")
+            a.setStyleSheet(f"font-weight:600; color:{theme.TEXT};")
             b = QLabel(v)
             b.setWordWrap(True)
             grid.addWidget(a, r, 0, Qt.AlignTop)
             grid.addWidget(b, r, 1)
         grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
-        t = QLabel("These aren't part of Allen & Heath's published CQ remote control protocol, so use the "
-                   "mixer's screen or the CQ app for them. Levels, mutes, pans, sends, FX send and return "
-                   "levels, masters, DCAs, mute groups, scene recall and soft keys all work from here.")
-        t.setWordWrap(True)
-        t.setStyleSheet("color:#9aa0a6;")
-        lay.addWidget(t)
+        cl.addLayout(grid)
+        cl.addWidget(_hint("These aren't part of Allen & Heath's published CQ remote control protocol, so use the "
+                           "mixer's screen or the CQ app for them. Levels, mutes, pans, sends, FX send and return "
+                           "levels, masters, DCAs, mute groups, scene recall and soft keys all work from here."))
+        lay.addWidget(card)
         lay.addStretch(1)
         sa = QScrollArea()
         sa.setWidget(w)
         sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
         return sa
 
-    # ---- Sends To column
+    # ---- Sends To list
     def _build_sends_to(self):
-        w = QFrame()
-        w.setFixedWidth(118)
-        w.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:6px; }}")
+        w = _card()
+        w.setFixedWidth(134)
         lay = QVBoxLayout(w)
-        lay.setSpacing(4)
-        t = QLabel("Sends To")
-        t.setAlignment(Qt.AlignCenter)
-        t.setStyleSheet(f"color:{ACCENT}; font-weight:bold;")
-        lay.addWidget(t)
+        lay.setContentsMargins(9, 10, 9, 10)
+        lay.setSpacing(5)
+        lay.addWidget(_section("Sends to"))
         self.mix_group = QButtonGroup(self)
         self.mix_buttons = {}
         for i, mix in enumerate(cq.MIXES):
             if mix in ("Out 1", "FX 1"):
-                lay.addSpacing(10)
+                lay.addSpacing(6)
             b = QPushButton(mix)
             b.setCheckable(True)
-            b.setMinimumHeight(34)
-            b.setStyleSheet(_btn_style())
+            b.setMinimumHeight(32)
+            b.setIcon(QIcon(theme.dot_pixmap(MIX_COLORS.get(mix, ACCENT), 8)))
+            b.setStyleSheet(f"QPushButton {{ background:#1a1f27; border:1px solid {theme.BORDER}; border-radius:6px;"
+                            f" text-align:left; padding:4px 8px; font-weight:600; color:{theme.TEXT_2}; }}"
+                            "QPushButton:hover { background:#222833; }"
+                            f"QPushButton:checked {{ background:{theme.ACCENT}; border-color:{theme.ACCENT_HI};"
+                            " color:white; }")
             self.mix_group.addButton(b, i)
             self.mix_buttons[mix] = b
             lay.addWidget(b)
         self.mix_group.idClicked.connect(lambda i: self._set_mix(cq.MIXES[i]))
         lay.addStretch(1)
-        hint = QLabel("Pick a mix and the faders show what each channel sends to it.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#9aa0a6; font-size:11px;")
-        lay.addWidget(hint)
+        lay.addWidget(_hint("Pick a mix and the faders show what each channel sends to it."))
         return w
 
-    # ------------------------------------------------------------------ behaviour
     def _show_page(self, i):
         self.stack.setCurrentIndex(i)
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        narrow = self.width() < 1200
+        if narrow != getattr(self, "_narrow_bar", None):
+            self._narrow_bar = narrow
+            for b in self.view_buttons:
+                b.setStyleSheet(theme.segmented_style(compact=True, narrow=narrow))
+
+    def show_section(self, name):
+        """"mixer" (faders, Channel and FX), "scenes" or "setup"."""
+        self.section = name
+        mixer = name == "mixer"
+        self.sub_bar.setVisible(mixer)
+        self.sends_col.setVisible(mixer)
+        if mixer:
+            self._show_view(max(0, self.view_group.checkedId()), save=False)
+        else:
+            self._show_page(0 if name == "scenes" else 4)
+
+    def _show_view(self, i, save=True):
+        """Pick a button on the row under the top bar: four fader pages, Channel or FX units."""
+        self.view_group.button(i).setChecked(True)
+        if i < len(FADER_PAGES):
+            self.fader_pages.setCurrentIndex(i)
+            self._show_page(1)
+            if save:
+                self.qs.setValue("fader_page", i)
+        else:
+            self._show_page(2 if i == 4 else 3)
+
     def _show_fader_page(self, i, save=True):
-        self.fader_pages.setCurrentIndex(i)
-        self.fader_page_group.button(i).setChecked(True)
-        if save:
-            self.qs.setValue("fader_page", i)
+        self._show_view(i, save)
 
     def _jump_to(self, name):
-        self._show_fader_page(FADER_PAGES.index(name))
+        self._show_view(FADER_PAGES.index(name))
+
+    def set_input_levels(self, peaks):
+        """USB input levels for the input meters, or None when the CQ isn't streaming audio."""
+        for i in range(16):
+            m = self.strips[f"ip{i + 1}"].level.meter
+            m.set_level(None if peaks is None or i >= len(peaks) else float(peaks[i]))
+
+    def track_color(self, channel):
+        """The colour you gave the fader of this USB channel (0-15 are inputs 1-16), or None."""
+        st = self.strips.get(f"ip{channel + 1}")
+        return st.custom_color if st is not None else None
 
     def color_strips(self, keys, color):
         for k in keys:
@@ -1070,9 +1433,11 @@ class MixerPage(QWidget):
                 self.qs.setValue(f"strips/{k}/color", st.custom_color or "")
                 st.refresh()
         self._style_channel_buttons()
+        self.strips_recolored.emit()
 
     def strip_changed(self, strip):
         self._style_channel_buttons()
+        self.strips_recolored.emit()
         if strip.source is not None and strip.source == self.selected:
             self.select_channel(self.selected)
 
@@ -1081,14 +1446,15 @@ class MixerPage(QWidget):
             st = self.strips[key]
             b.setText(st.label())
             col = st.color()
-            b.setStyleSheet("QPushButton { background:#2b3038; color:#e6edf3; border:1px solid #444c56;"
-                            f" border-top:3px solid {col}; border-radius:4px; padding:4px 10px; }}"
-                            f"QPushButton:checked {{ background:{col}; color:#111418; font-weight:bold; }}")
+            b.setStyleSheet(f"QPushButton {{ background:#1a1f27; color:{theme.TEXT}; border:1px solid {theme.BORDER_2};"
+                            f" border-top:3px solid {col}; border-radius:6px; padding:4px 10px; font-weight:600; }}"
+                            f"QPushButton:checked {{ background:{col}; color:{theme.readable_on(col)}; }}")
 
     def open_channel(self, src):
         self.select_channel(src)
-        self.page_group.button(2).setChecked(True)
-        self._show_page(2)
+        if self.section != "mixer":
+            self.show_section("mixer")
+        self._show_view(4)
 
     def _set_mix(self, mix):
         self.mix = mix
@@ -1099,6 +1465,8 @@ class MixerPage(QWidget):
             st.mute.param = cq.mute_param(src)
             st.pan.param = cq.pan_param(src) if mix == "Main LR" else None
             st.pan.setVisible(mix == "Main LR")
+            if st.sel:
+                st.sel.setEnabled(True)
             st.level.setEnabled(st.level.param is not None)
             if st.level.param is None:
                 st.level.db.setText("n/a")
@@ -1189,8 +1557,13 @@ class MixerPage(QWidget):
 
     def _on_status(self, ok, msg):
         self.status.setText(msg)
-        self.status.setStyleSheet(f"color:{'#7bc46a' if ok else '#e0b03f'}; padding-left:8px;")
+        self.status.setStyleSheet(f"color:{theme.GOOD if ok else theme.WARN};")
         self.connect_btn.setText("Disconnect" if ok else "Connect")
+        if ok:
+            where = self.ip.text().strip() if self.how.currentIndex() == 0 else "USB MIDI"
+            self.connection_changed.emit(True, f"CQ-18T · {where}")
+        else:
+            self.connection_changed.emit(False, "Mixer not connected")
         self._set_enabled(ok)
         if ok:
             self.request_all()

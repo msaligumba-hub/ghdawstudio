@@ -2,37 +2,52 @@ GH STUDIO  -  multitrack recording and live mixing for the Allen & Heath CQ-18T
 ==============================================================================
 
 WHAT IT DOES
-- Record & Play tab: records every CQ channel to its own track over USB (up to
+The top bar has the four views (Record, Mixer, Scenes, Setup, also Ctrl+1-4), the
+transport (go to start, play/pause, stop, the round red Record button, loop),
+the time, a badge showing whether the CQ is connected (click it to connect),
+Export, audio settings (gear) and a menu for sessions, updates and shortcuts.
+The bar along the bottom shows whether it's ready to record, the audio device,
+and how many hours of recording the disk has room for.
+
+- Record: records every CQ channel to its own track over USB (up to
   24 tracks: inputs 1-16, then the stereo pairs, the last pair is Main L/R).
   Play back with volume, pan, mute and solo per track, loop a song, and export
-  a stereo mix (WAV and MP3) or stems (one WAV per track).
+  a stereo mix (WAV and MP3) or stems (one WAV per track). Tracks 1-16 take the
+  colour you gave that input's fader on the Mixer.
   "Virtual soundcheck" sends each track back to the mixer on its own USB channel
   so you can mix last Sunday's band through the CQ.
-- Mixer tab: controls the CQ itself over the network (or USB MIDI), laid out
-  like the CQ app: HOME (scene recall, soft keys), FADER (channel faders, mutes
-  and pan, outputs, DCAs, mute groups), CHANNEL (one channel's sends to Out 1-6
-  and FX 1-4), FX (send and return levels, mutes), CONFIG (setup help). The
-  "Sends To" column switches the faders to a monitor mix or FX send. Moving a
+- Mixer: controls the CQ itself over the network (or USB MIDI). The row under
+  the top bar picks Inputs 1-16, ST / USB / BT / FX returns, Outputs (Main LR,
+  Out 1-6, FX sends), DCAs (with mute groups), Channel (one channel's sends to
+  Out 1-6 and FX 1-4) or FX units (send and return levels, mutes). The "Sends to"
+  list on the right switches the faders to a monitor mix or FX send. Moving a
   fader on the desk moves it on screen too.
-  The FADER page shows faders in two rows of 8 that fit the window with no
-  scrolling: inputs 1-8 on top, 9-16 below. The buttons above them switch to
-  ST / USB / BT + FX returns, Outputs (Main LR, Out 1-6, FX sends) and DCAs
-  (with mute groups), laid out the same way.
-  Right-click a fader's name, or press its pencil, to give it your own name and
-  colour (e.g. red for mics, green for keys). They're saved on this laptop; the
-  CQ's own channel names and colours can't be changed remotely. Drag a fader to
-  move it (Shift for fine), scroll to nudge, double-click for 0 dB; a single
-  click never makes it jump.
+  Faders sit in two rows of 8 that fit the window with no scrolling: inputs 1-8
+  on top, 9-16 below. Each card has the channel number, your name and colour,
+  a pan knob, the level in dB, the fader, MUTE and SEL (opens the channel).
+  Inputs 1-16 have a level meter. The CQ doesn't send meters over its control
+  connection, so the meters show the audio arriving over USB: they only move
+  while the CQ is plugged into this laptop by USB, and they show the signal
+  before the fader.
+  Right-click a fader's name, or press its pencil (shown when the pointer is on
+  the card), to give it your own name and colour (e.g. red for mics, green for
+  keys). They're saved on this laptop; the CQ's own channel names and colours
+  can't be changed remotely. Drag a fader to move it (Shift for fine), scroll
+  to nudge, double-click for 0 dB; a single click never makes it jump. Drag a
+  pan knob up or down, scroll it, or double-click it to centre.
   Not reachable remotely (Allen & Heath's protocol doesn't include them), so set
   these on the CQ: gain, 48V, polarity, input source, HPF, gate, PEQ,
   compressor, effect type and settings, AMM, Bluetooth, USB/SD settings,
-  names, meters.
+  names.
+- Scenes: recall scenes 1-100 and press soft keys 1-3.
+- Setup: connect to the CQ (network IP or USB MIDI), the recording settings to
+  make on the mixer, and what can only be set on the mixer.
 - Icon and shortcuts: the first time GH Studio.exe runs it puts "GH Studio",
   with its fader icon, on the Desktop and in the Start menu. If you delete them,
-  the "Shortcuts" button puts them back. Keep the GH Studio folder where it is
+  "Add Desktop and Start menu shortcuts" in the menu (top right) puts them back. Keep the GH Studio folder where it is
   once the shortcuts are made (they point into it).
 - Updates: GH Studio checks GitHub once a day for a newer version and offers
-  to install it (the "Updates" button checks straight away). Keep the GH Studio
+  to install it ("Check for updates" in the menu checks straight away). Keep the GH Studio
   folder somewhere you can write to, such as Documents, so updates can install.
 
 ONE-TIME SETUP ON THE LAPTOP
@@ -49,16 +64,16 @@ ON THE CQ-18T
 - The USB/SD "source point" there sets how much of the channel processing goes
   into the recording.
 - Connect the CQ's USB-B port to the laptop.
-- For the Mixer tab over the network: the laptop must be on the same network as the
-  CQ. Type the CQ's IP address (CONFIG > CONTROL & NETWORK > Network) on the Mixer tab. The CQ
-  allows one of these control connections at a time.
+- For the Mixer over the network: the laptop must be on the same network as the
+  CQ. Type the CQ's IP address (CONFIG > CONTROL & NETWORK > Network) on the Setup
+  view. The CQ allows one of these control connections at a time.
 
 IN GH STUDIO
-- Settings: Driver type ASIO, Record from the Allen & Heath device.
+- Settings (the gear): Driver type ASIO, Record from the Allen & Heath device.
   No mixer handy? Choose "Demo" to try everything with test tones.
 - R = record this track, M = mute, S = solo. Click a name to rename it
-  (Kick, Bass, Pastor mic...). Names also show on the Mixer tab, unless you've
-  named that fader on the Mixer tab itself.
+  (Kick, Bass, Pastor mic...). Names also show on the Mixer, unless you've
+  named that fader on the Mixer itself.
 - Record: Ctrl+R. Play / pause: Space. Stop: back to where you pressed Play.
 - Drag on the timeline to select a song, then Loop or Export just that part.
 - Recordings are saved in Documents\GH Studio\<session name>\Audio as WAV files,

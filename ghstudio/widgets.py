@@ -128,13 +128,13 @@ class Meter(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor("#1b1d21"))
+        p.fillRect(0, 0, w, h, QColor("#07090c"))
         top = 4
         mh = h - top
         lh = int(mh * self.level)
         # green up to -12 dB, amber to -3 dB, red above
         lo = 0.0
-        for frac, col in ((0.8, "#3fbf5f"), (0.95, "#e0b03f"), (1.0, "#e0483f")):
+        for frac, col in ((0.8, "#3fb950"), (0.95, "#d29922"), (1.0, "#e5534b")):
             a, b = lo, min(frac, self.level)
             if b > a:
                 y0 = h - int(mh * b)
@@ -143,8 +143,8 @@ class Meter(QWidget):
             lo = frac
         if self.hold > 0:
             y = h - int(mh * self.hold)
-            p.fillRect(1, y, w - 2, 2, QColor("#ffffff"))
-        p.fillRect(0, 0, w, 3, QColor("#ff3030" if self.clip else "#33363c"))
+            p.fillRect(1, y, w - 2, 2, QColor("#e3b341"))
+        p.fillRect(0, 0, w, 3, QColor("#ff3030" if self.clip else "#262c36"))
 
 
 class TrackHeader(QFrame):
@@ -157,37 +157,38 @@ class TrackHeader(QFrame):
         self.setFixedWidth(HEADER_W)
         self.setFixedHeight(ROW_H)
         self.setObjectName("trackHeader")
-        self.setStyleSheet(f"#trackHeader {{ border-left: 5px solid {color}; background:#26292e;"
-                           f" border-bottom:1px solid #16181b; }}")
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(8, 4, 4, 4)
-        outer.setSpacing(6)
+        outer.setContentsMargins(10, 6, 8, 6)
+        outer.setSpacing(8)
 
         col = QVBoxLayout()
-        col.setSpacing(3)
+        col.setSpacing(5)
         top = QHBoxLayout()
-        top.setSpacing(4)
+        top.setSpacing(5)
         self.inp = QLabel(f"{track.input_channel + 1}")
-        self.inp.setFixedWidth(22)
+        self.inp.setMinimumWidth(22)
         self.inp.setAlignment(Qt.AlignCenter)
         self.inp.setToolTip("Mixer USB channel this track records from")
-        self.inp.setStyleSheet("color:#9aa0a6; font-weight:bold;")
         top.addWidget(self.inp)
         self.name = QLineEdit(track.name)
         self.name.setToolTip("Track name (for example Kick, Bass, Pastor mic)")
+        self.name.setStyleSheet("QLineEdit { background:transparent; border:1px solid transparent; border-radius:5px;"
+                                " color:#f0f3f6; font-weight:700; padding:1px 4px; }"
+                                "QLineEdit:hover { border-color:#303844; }"
+                                "QLineEdit:focus { background:#07090c; border-color:#388bfd; }")
         self.name.editingFinished.connect(self._name_changed)
         top.addWidget(self.name, 1)
-        self.arm = self._button("R", "#d83a3a", "Record this track", track.armed)
-        self.mute = self._button("M", "#d8a83a", "Mute", track.mute)
-        self.solo = self._button("S", "#3aa0d8", "Solo (only soloed tracks play)", track.solo)
+        self.arm = self._button("R", "#da3633", "Record this track", track.armed)
+        self.mute = self._button("M", "#d29922", "Mute", track.mute)
+        self.solo = self._button("S", "#1f6feb", "Solo (only soloed tracks play)", track.solo)
         for b in (self.arm, self.mute, self.solo):
             top.addWidget(b)
         col.addLayout(top)
 
         bottom = QHBoxLayout()
-        bottom.setSpacing(4)
-        vl = QLabel("Vol")
-        vl.setStyleSheet("color:#9aa0a6;")
+        bottom.setSpacing(6)
+        vl = QLabel("VOL")
+        vl.setStyleSheet("color:#6e7681; font-size:9px; font-weight:700;")
         bottom.addWidget(vl)
         self.vol = QSlider(Qt.Horizontal)
         self.vol.setRange(-600, 120)        # tenths of a dB
@@ -197,25 +198,36 @@ class TrackHeader(QFrame):
         self.vol.mouseDoubleClickEvent = lambda e: self.vol.setValue(0)
         bottom.addWidget(self.vol, 3)
         self.vol_label = QLabel()
-        self.vol_label.setFixedWidth(52)
-        self.vol_label.setStyleSheet("color:#c8ccd0;")
+        self.vol_label.setFixedWidth(54)
+        self.vol_label.setStyleSheet("color:#c9d1d9; font-size:10px;"
+                                     " font-family:'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;")
         bottom.addWidget(self.vol_label)
-        pl = QLabel("Pan")
-        pl.setStyleSheet("color:#9aa0a6;")
+        pl = QLabel("PAN")
+        pl.setStyleSheet("color:#6e7681; font-size:9px; font-weight:700;")
         bottom.addWidget(pl)
         self.pan = QSlider(Qt.Horizontal)
         self.pan.setRange(-100, 100)
         self.pan.setValue(int(round(track.pan * 100)))
         self.pan.setToolTip("Pan (double-click to centre)")
+        self.pan.setStyleSheet("QSlider::sub-page:horizontal { background:transparent; }")
         self.pan.valueChanged.connect(self._pan_changed)
         self.pan.mouseDoubleClickEvent = lambda e: self.pan.setValue(0)
         bottom.addWidget(self.pan, 2)
         col.addLayout(bottom)
         outer.addLayout(col, 1)
 
-        self.meter = Meter(self, width=10)
+        self.meter = Meter(self, width=8)
         outer.addWidget(self.meter)
         self._update_vol_label()
+        self.set_color(color)
+
+    def set_color(self, color: str):
+        c = QColor(color)
+        lum = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+        self.setStyleSheet(f"#trackHeader {{ border-left:4px solid {color}; border-bottom:1px solid #0e1116;"
+                           " border-right:1px solid #262c36; background:#151a21; }")
+        self.inp.setStyleSheet(f"QLabel {{ background:{color}; color:{'#0e1116' if lum > 140 else '#ffffff'};"
+                               " border-radius:4px; font-size:10px; font-weight:800; padding:1px 4px; }")
 
     def _button(self, text, color, tip, checked):
         b = QToolButton()
@@ -224,8 +236,10 @@ class TrackHeader(QFrame):
         b.setChecked(checked)
         b.setToolTip(tip)
         b.setFixedSize(24, 22)
-        b.setStyleSheet(f"QToolButton {{ background:#3a3e45; color:#d0d4d8; border-radius:3px; font-weight:bold; }}"
-                        f"QToolButton:checked {{ background:{color}; color:white; }}")
+        b.setStyleSheet(f"QToolButton {{ background:#212833; color:#8b949e; border:1px solid #303844; border-radius:11px;"
+                        " font-weight:800; font-size:10px; padding:0; }"
+                        "QToolButton:hover { color:white; }"
+                        f"QToolButton:checked {{ background:{color}; border-color:{color}; color:white; }}")
         b.toggled.connect(self._buttons_changed)
         return b
 
@@ -329,10 +343,10 @@ class TrackLane(TimelineMouse, QWidget):
     def _render(self) -> QPixmap:
         w, h = max(1, self.width()), self.height()
         pm = QPixmap(w, h)
-        pm.fill(QColor("#1e2024"))
+        pm.fill(QColor("#11151b"))
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing, False)
-        p.fillRect(0, h - 1, w, 1, QColor("#16181b"))
+        p.fillRect(0, h - 1, w, 1, QColor("#0b0e12"))
         tl = self.timeline
         live, offset, length = tl.live_region(self.track)
         if live is None:
@@ -351,12 +365,15 @@ class TrackLane(TimelineMouse, QWidget):
                     if not audible:
                         col = QColor("#5a5e66")
                     bg = QColor(col)
-                    bg.setAlpha(45)
+                    bg.setAlpha(38)
                     vis = np.nonzero(valid)[0]
                     if len(vis):
                         bx0 = x_start + vis[0]
                         bx1 = x_start + vis[-1] + 1
                         p.fillRect(bx0, 2, bx1 - bx0, h - 5, bg)
+                        edge = QColor(col)
+                        edge.setAlpha(150)
+                        p.fillRect(bx0, 2, bx1 - bx0, 2, edge)
                         mid = (h - 2) / 2
                         amp = (h - 8) / 2
                         top = [QPointF(x_start + i, mid - max(mx[i], 0.004) * amp) for i in vis]
@@ -364,7 +381,7 @@ class TrackLane(TimelineMouse, QWidget):
                         p.setPen(Qt.NoPen)
                         p.setBrush(col)
                         p.drawPolygon(QPolygonF(top + bot))
-                        p.setPen(QColor("#d8dce0"))
+                        p.setPen(QColor("#e6edf3"))
                         p.setFont(QFont(p.font().family(), 8))
                         p.drawText(bx0 + 4, 13, self.track.name)
         p.end()
@@ -395,7 +412,8 @@ class Ruler(TimelineMouse, QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor("#2b2e34"))
+        p.fillRect(0, 0, w, h, QColor("#151a21"))
+        p.fillRect(0, h - 1, w, 1, QColor("#262c36"))
         sr = self.view.samplerate
         spp = self.view.samples_per_px
         # choose a tick spacing of at least ~80 px
@@ -403,7 +421,7 @@ class Ruler(TimelineMouse, QWidget):
         step = next((s for s in steps if s * sr / spp >= 80), 3600)
         t0 = self.view.x0 / sr
         t = math.floor(t0 / step) * step
-        p.setPen(QColor("#9aa0a6"))
+        p.setPen(QColor("#6e7681"))
         f = p.font()
         f.setPointSize(8)
         p.setFont(f)

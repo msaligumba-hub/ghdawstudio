@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QScrollArea, QScrollBar, QLabel,
                                QFrame)
 
@@ -15,9 +16,10 @@ class Timeline(QWidget):
     session_changed = Signal()     # user changed something worth saving
     seeked = Signal()
 
-    def __init__(self, engine: AudioEngine, parent=None):
+    def __init__(self, engine: AudioEngine, parent=None, color_for=None):
         super().__init__(parent)
         self.engine = engine
+        self.color_for = color_for or (lambda ch: None)   # the colour you gave that input's fader
         self.session: Session | None = None
         self.view = ViewState()
         self.view.changed.connect(self._view_changed)
@@ -32,9 +34,10 @@ class Timeline(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(0)
-        corner = QLabel("  Tracks")
+        corner = QLabel("   TRACKS")
         corner.setFixedSize(HEADER_W, RULER_H)
-        corner.setStyleSheet("background:#2b2e34; color:#9aa0a6; font-weight:bold;")
+        corner.setStyleSheet("background:#151a21; color:#8b949e; font-weight:700; font-size:10px;"
+                             " letter-spacing:1px; border-bottom:1px solid #262c36; border-right:1px solid #262c36;")
         top.addWidget(corner)
         self.ruler = Ruler(self.view, self)
         top.addWidget(self.ruler, 1)
@@ -71,7 +74,7 @@ class Timeline(QWidget):
             if item.widget():
                 item.widget().setParent(None)
         for i, t in enumerate(session.tracks):
-            color = t.color or TRACK_COLORS[i % len(TRACK_COLORS)]
+            color = self._color(i, t)
             row = QWidget()
             h = QHBoxLayout(row)
             h.setContentsMargins(0, 0, 0, 0)
@@ -86,6 +89,20 @@ class Timeline(QWidget):
             self.lanes.append(lane)
         self.rows_layout.addStretch(1)
         self.zoom_to_fit()
+
+    def _color(self, i, t):
+        """A track's own colour, else its mixer fader's colour, else one from the palette."""
+        return t.color or self.color_for(t.input_channel) or TRACK_COLORS[i % len(TRACK_COLORS)]
+
+    def recolor(self):
+        """Fader colours changed on the Mixer: match the tracks to them."""
+        if self.session is None:
+            return
+        for i, (h, lane) in enumerate(zip(self.headers, self.lanes)):
+            c = self._color(i, h.track)
+            h.set_color(c)
+            lane.color = QColor(c)
+            lane.invalidate()
 
     def refresh_headers(self):
         for h in self.headers:

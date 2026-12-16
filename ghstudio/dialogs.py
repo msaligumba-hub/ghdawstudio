@@ -35,7 +35,7 @@ class SettingsDialog(QDialog):
         lay = QVBoxLayout(self)
         help_lbl = QLabel(CQ_HELP)
         help_lbl.setWordWrap(True)
-        help_lbl.setStyleSheet("background:#2b2e34; padding:8px; border-radius:4px;")
+        help_lbl.setStyleSheet("background:#151a21; border:1px solid #262c36; padding:8px; border-radius:6px;")
         lay.addWidget(help_lbl)
         if ab.backend_error():
             warn = QLabel(f"Sound system not available: {ab.backend_error()}. Only Demo mode works.")

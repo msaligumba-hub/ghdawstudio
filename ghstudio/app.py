@@ -9,10 +9,11 @@ import subprocess
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QObject, Signal
-from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor, QDesktopServices, QShortcut, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QToolBar, QLabel, QFileDialog, QInputDialog,
-                               QMessageBox, QWidget, QSizePolicy, QToolButton, QSlider, QHBoxLayout,
-                               QTabWidget)
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QKeySequence, QDesktopServices, QShortcut, QIcon
+from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QFileDialog, QInputDialog,
+                               QMessageBox, QWidget, QToolButton, QSizePolicy, QSlider, QHBoxLayout,
+                               QVBoxLayout, QStackedWidget, QFrame, QPushButton, QButtonGroup, QMenu)
 
 from . import __version__
 from . import audio_backend as ab
@@ -23,6 +24,7 @@ from .timeline import Timeline
 from .mixer import MixerPage
 from . import updater
 from . import shortcuts
+from . import theme
 from .widgets import fmt_time, Meter
 
 APP_NAME = "GH Studio"
@@ -41,7 +43,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.resize(1400, 860)
+        scr = QApplication.primaryScreen()
+        g = scr.availableGeometry() if scr else None
+        start_w = min(1400, g.width() - 40) if g else 1400
+        self.resize(start_w, min(860, g.height() - 60) if g else 860)
         self.qs = QSettings("Greater Heights", APP_NAME)
         self.settings = json.loads(self.qs.value("audio", "{}") or "{}")
         self.settings.setdefault("folder", default_folder())
@@ -51,16 +56,33 @@ class MainWindow(QMainWindow):
         self._last_state = STOPPED
         self._dirty = False
 
-        self.timeline = Timeline(self.engine)
-        self.timeline.session_changed.connect(self._mark_dirty)
         self.live = MixerPage(track_names=self._track_names)
+        self.timeline = Timeline(self.engine, color_for=self.live.track_color)
+        self.timeline.session_changed.connect(self._mark_dirty)
         self.timeline.session_changed.connect(self.live.update_names)
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self.timeline, "Record && Play")
-        self.tabs.addTab(self.live, "Mixer (control the CQ)")
-        self.setCentralWidget(self.tabs)
-        self._build_toolbar()
+        self.live.strips_recolored.connect(self.timeline.recolor)
+        self.live.audio_settings_requested.connect(self.open_settings)
+
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(self._build_header())
+        self.live.connection_changed.connect(self._connection_changed)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_record_page())
+        self.pages.addWidget(self.live)
+        cl.addWidget(self.pages, 1)
+        self.setCentralWidget(central)
+        self._build_shortcuts()
         self._build_status()
+        self._apply_compact(start_w < 1400)
+        last = self.qs.value("view", 0)
+        try:
+            last = int(last)
+        except (TypeError, ValueError):
+            last = 0
+        self.show_view(last if 0 <= last < 4 else 0)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -76,89 +98,314 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1500, self._first_run_shortcuts)
 
     # ------------------------------------------------------------ UI
-    def _build_toolbar(self):
-        tb = QToolBar("Main")
-        tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.addToolBar(tb)
+    def _build_header(self):
+        """The top bar: logo, the four views, transport and clock, mixer status, Export and menus."""
+        bar = QFrame()
+        bar.setObjectName("topbar")
+        bar.setFixedHeight(60)
+        bar.setStyleSheet("#topbar { background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1a1f27, stop:1 #141920);"
+                          " border-bottom:1px solid #262c36; }" + theme.tray_style())
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(14, 0, 14, 0)
+        h.setSpacing(10)
 
-        def act(text, tip, slot, shortcut=None, checkable=False):
-            a = QAction(text, self)
-            a.setToolTip(tip + (f"  ({shortcut})" if shortcut else ""))
-            a.triggered.connect(slot)
-            a.setCheckable(checkable)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            tb.addAction(a)
-            return a
+        logo = QLabel()
+        logo.setPixmap(theme.logo_pixmap(28))
+        h.addWidget(logo)
+        title = self.title_label = QLabel(APP_NAME)
+        title.setStyleSheet(f"font-size:15px; font-weight:700; color:{theme.TEXT};")
+        h.addWidget(title)
+        h.addSpacing(14)
 
-        act("New", "Start a new recording session", self.new_session, "Ctrl+N")
-        act("Open", "Open a saved session", self.open_session, "Ctrl+O")
-        tb.addSeparator()
-        self.a_home = act("⏮", "Go to start", self.go_start, "Home")
-        self.a_play = act("▶ Play", "Play / pause (Space)", self.toggle_play)
-        self.a_stop = act("■ Stop", "Stop and go back to where playback started", self.stop)
-        self.a_rec = act("● Record", "Record the armed tracks", self.toggle_record, "Ctrl+R")
-        self.a_loop = act("⟲ Loop", "Loop the selected part", self.toggle_loop, "L", checkable=True)
-        QShortcut(QKeySequence("Space"), self, activated=self.toggle_play)
-        tb.addSeparator()
+        tray = QFrame()
+        tray.setObjectName("tray")
+        tray.setFixedHeight(40)
+        tl = QHBoxLayout(tray)
+        tl.setContentsMargins(3, 3, 3, 3)
+        tl.setSpacing(2)
+        self.view_group = QButtonGroup(self)
+        for i, (name, tip) in enumerate([("Record", "Record and play back every channel  (Ctrl+1)"),
+                                         ("Mixer", "Control the CQ's faders, mutes, pans and sends  (Ctrl+2)"),
+                                         ("Scenes", "Recall scenes and press soft keys  (Ctrl+3)"),
+                                         ("Setup", "Connect to the mixer and set up recording  (Ctrl+4)")]):
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setStyleSheet(theme.segmented_style())
+            b.setMinimumWidth(0)
+            self.view_group.addButton(b, i)
+            tl.addWidget(b)
+        self.view_group.idClicked.connect(self.show_view)
+        h.addWidget(tray)
+        h.addStretch(1)
 
-        self.time_label = QLabel("00:00.000")
-        self.time_label.setStyleSheet("font: bold 20px 'Consolas', 'Courier New', monospace; color:#e8eaed;"
-                                      " background:#15171a; padding:2px 10px; border-radius:4px;")
-        self.time_label.setMinimumWidth(170)
-        self.time_label.setAlignment(Qt.AlignCenter)
-        tb.addWidget(self.time_label)
+        def tbtn(icon_name, tip, slot, size=38):
+            b = QToolButton()
+            b.setIcon(theme.icon(icon_name))
+            b.setIconSize(QSize(18, 18))
+            b.setFixedSize(size, size)
+            b.setToolTip(tip)
+            b.setStyleSheet(self._tbtn_qss())
+            b.clicked.connect(slot)
+            h.addWidget(b)
+            return b
+
+        self.b_home = tbtn("start", "Go to start  (Home)", self.go_start)
+        self.b_play = tbtn("play", "Play / pause  (Space)", self.toggle_play)
+        self.b_stop = tbtn("stop", "Stop and go back to where playback started", self.stop)
+        self.b_rec = QToolButton()
+        self.b_rec.setFixedSize(44, 44)
+        self.b_rec.setToolTip("Record the armed tracks  (Ctrl+R)")
+        self.b_rec.clicked.connect(self.toggle_record)
+        h.addWidget(self.b_rec)
+        self.b_loop = tbtn("loop", "Loop the selected part  (L)", lambda: self.toggle_loop(self.b_loop.isChecked()))
+        self.b_loop.setCheckable(True)
+        self._style_rec(False)
+
+        clock = QFrame()
+        clock.setObjectName("clock")
+        clock.setStyleSheet(f"#clock {{ background:{theme.INSET}; border:1px solid {theme.BORDER}; border-radius:8px; }}")
+        cv = QVBoxLayout(clock)
+        cv.setContentsMargins(14, 3, 14, 4)
+        cv.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        cap = QLabel("TIME")
+        cap.setStyleSheet(f"color:{theme.FAINT}; font-size:9px; font-weight:700; letter-spacing:1px;")
+        top.addWidget(cap)
+        top.addStretch(1)
         self.rec_label = QLabel("")
-        self.rec_label.setStyleSheet("color:#ff5050; font-weight:bold; padding-left:8px;")
-        tb.addWidget(self.rec_label)
+        self.rec_label.setStyleSheet(f"color:{theme.REC}; font-size:9px; font-weight:800; letter-spacing:1px;")
+        top.addWidget(self.rec_label)
+        cv.addLayout(top)
+        self.time_label = QLabel("00:00.000")
+        self.time_label.setStyleSheet(f"font-family:{theme.MONO}; font-size:21px; color:#7ee787;")
+        self.time_label.setMinimumWidth(130)
+        cv.addWidget(self.time_label)
+        h.addSpacing(6)
+        h.addWidget(clock)
+        h.addStretch(1)
 
-        tb.addSeparator()
-        act("−", "Zoom out", lambda: self.timeline.zoom(1.5), "Ctrl+-")
-        act("+", "Zoom in", lambda: self.timeline.zoom(1 / 1.5), "Ctrl+=")
-        act("Fit", "Show the whole recording", self.timeline.zoom_to_fit, "Ctrl+0")
+        self.pill = QPushButton("Mixer not connected")
+        self.pill.setCursor(Qt.PointingHandCursor)
+        self.pill.setToolTip("Connect to the CQ-18T")
+        self.pill.clicked.connect(lambda: self.show_view(3))
+        h.addWidget(self.pill)
+        self._connection_changed(False, "Mixer not connected")
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        tb.addWidget(spacer)
+        self.b_export = QPushButton("Export")
+        self.b_export.setIcon(theme.icon("export"))
+        self.b_export.setToolTip("Export a stereo mix (WAV/MP3) or stems  (Ctrl+E)")
+        self.b_export.clicked.connect(self.export)
+        h.addWidget(self.b_export)
+        gear = QToolButton()
+        gear.setIcon(theme.icon("gear"))
+        gear.setIconSize(QSize(17, 17))
+        gear.setFixedSize(34, 34)
+        gear.setToolTip("Audio and recording settings")
+        gear.setStyleSheet(self._tbtn_qss())
+        gear.clicked.connect(self.open_settings)
+        h.addWidget(gear)
+        menu_btn = QToolButton()
+        menu_btn.setIcon(theme.icon("menu"))
+        menu_btn.setIconSize(QSize(17, 17))
+        menu_btn.setFixedSize(34, 34)
+        menu_btn.setToolTip("Sessions, updates and more")
+        menu_btn.setStyleSheet(self._tbtn_qss())
+        menu_btn.setPopupMode(QToolButton.InstantPopup)
+        m = QMenu(menu_btn)
+        m.addAction("New session…", self.new_session, QKeySequence("Ctrl+N"))
+        m.addAction("Open session…", self.open_session, QKeySequence("Ctrl+O"))
+        m.addAction("Open this session's folder", self.open_folder)
+        m.addSeparator()
+        m.addAction("Export mix or stems…", self.export, QKeySequence("Ctrl+E"))
+        m.addAction("Audio and recording settings…", self.open_settings)
+        m.addSeparator()
+        m.addAction("Check for updates", lambda: self.check_updates(manual=True))
+        if shortcuts.available():
+            m.addAction("Add Desktop and Start menu shortcuts", self.make_shortcuts)
+        m.addSeparator()
+        about = m.addAction(f"GH Studio {__version__}")
+        about.setEnabled(False)
+        menu_btn.setMenu(m)
+        h.addWidget(menu_btn)
+        return bar
 
-        mw = QWidget()
-        ml = QHBoxLayout(mw)
-        ml.setContentsMargins(0, 0, 8, 0)
-        ml.addWidget(QLabel("Master"))
+    @staticmethod
+    def _tbtn_qss():
+        return (f"QToolButton {{ background:{theme.SURFACE_2}; border:1px solid {theme.BORDER_2}; border-radius:8px;"
+                " padding:0; }"
+                "QToolButton:hover { background:#252c37; }"
+                f"QToolButton:checked {{ background:{theme.ACCENT}; border-color:{theme.ACCENT_HI}; }}"
+                "QToolButton:disabled { background:#151a21; border-color:#20262f; }")
+
+    def _style_rec(self, recording):
+        col = "#ffffff" if recording else theme.REC
+        pm = theme.dot_pixmap(col, 16) if not recording else None
+        if recording:
+            self.b_rec.setIcon(theme.icon("stop", "#ffffff"))
+            self.b_rec.setIconSize(QSize(18, 18))
+            self.b_rec.setToolTip("Stop recording  (Ctrl+R)")
+            self.b_rec.setStyleSheet(f"QToolButton {{ background:{theme.REC}; border:2px solid #ff8a80;"
+                                     " border-radius:22px; padding:0; } QToolButton:hover { background:#f0645c; }")
+        else:
+            self.b_rec.setIcon(QIcon(pm))
+            self.b_rec.setIconSize(QSize(22, 22))
+            self.b_rec.setToolTip("Record the armed tracks  (Ctrl+R)")
+            self.b_rec.setStyleSheet(f"QToolButton {{ background:{theme.SURFACE_2}; border:1px solid {theme.BORDER_2};"
+                                     " border-radius:22px; padding:0; } QToolButton:hover { background:#2a1d20;"
+                                     " border-color:#7a3530; }")
+
+    def _connection_changed(self, ok, text):
+        self._conn = (ok, text)
+        col = theme.GOOD if ok else theme.FAINT
+        compact = getattr(self, "_compact", False)
+        if ok:
+            self.pill.setText("CQ-18T" if compact else text)
+        else:
+            self.pill.setText("Connect" if compact else "Mixer not connected · Connect")
+        self.pill.setToolTip(text if ok else "Connect to the CQ-18T")
+        self.pill.setIcon(QIcon(theme.dot_pixmap(col, 8)))
+        if ok:
+            qss = ("QPushButton { background:#0f2417; border:1px solid #1f5130; color:#7ee787; border-radius:15px;"
+                   " padding:6px 14px; font-weight:600; } QPushButton:hover { background:#143020; }")
+        else:
+            qss = (f"QPushButton {{ background:{theme.SURFACE_2}; border:1px solid {theme.BORDER_2}; color:{theme.MUTED};"
+                   " border-radius:15px; padding:6px 14px; font-weight:600; } QPushButton:hover { color:white; }")
+        self.pill.setStyleSheet(qss)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._apply_compact(self.width() < 1400)
+
+    def _apply_compact(self, compact):
+        """On smaller screens: no title text, an icon-only Export and a shorter mixer badge."""
+        if compact != getattr(self, "_compact", None):
+            self._compact = compact
+            self.title_label.setVisible(not compact)
+            self.b_export.setText("" if compact else "Export")
+            for b in self.view_group.buttons():
+                b.setStyleSheet(theme.segmented_style(narrow=compact))
+            self._connection_changed(*getattr(self, "_conn", (False, "Mixer not connected")))
+
+    def _build_record_page(self):
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        bar = QFrame()
+        bar.setObjectName("subbar")
+        bar.setFixedHeight(44)
+        bar.setStyleSheet("#subbar { background:#11151b; border-bottom:1px solid #1d232c; }")
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(14, 0, 14, 0)
+        h.setSpacing(6)
+        self.session_label = QLabel("")
+        self.session_label.setStyleSheet(f"color:{theme.TEXT}; font-weight:700; font-size:13px;")
+        h.addWidget(self.session_label)
+        h.addSpacing(10)
+        for icon_name, tip, slot in (("zoom-out", "Zoom out  (Ctrl+-)", lambda: self.timeline.zoom(1.5)),
+                                     ("zoom-in", "Zoom in  (Ctrl+=)", lambda: self.timeline.zoom(1 / 1.5)),
+                                     ("fit", "Show the whole recording  (Ctrl+0)", self.timeline.zoom_to_fit)):
+            b = QToolButton()
+            b.setIcon(theme.icon(icon_name, theme.MUTED))
+            b.setIconSize(QSize(15, 15))
+            b.setFixedSize(30, 28)
+            b.setStyleSheet(self._tbtn_qss())
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            h.addWidget(b)
+        h.addStretch(1)
+        hint = QLabel("Click the ruler to move the playhead · drag to pick a part to loop or export")
+        hint.setObjectName("hint")
+        hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        h.addWidget(hint)
+        h.addSpacing(14)
+        ml = QLabel("MASTER")
+        ml.setStyleSheet(f"color:{theme.MUTED}; font-size:10px; font-weight:700; letter-spacing:1px;")
+        h.addWidget(ml)
         self.master = QSlider(Qt.Horizontal)
         self.master.setRange(-300, 60)
-        self.master.setFixedWidth(120)
+        self.master.setFixedWidth(130)
         self.master.setToolTip("Master volume for playback and export (double-click for 0 dB)")
         self.master.valueChanged.connect(self._master_changed)
         self.master.mouseDoubleClickEvent = lambda e: self.master.setValue(0)
-        ml.addWidget(self.master)
+        h.addWidget(self.master)
         self.master_label = QLabel("0.0 dB")
-        self.master_label.setFixedWidth(52)
-        ml.addWidget(self.master_label)
-        self.out_meter_l = Meter(width=8)
-        self.out_meter_r = Meter(width=8)
+        self.master_label.setFixedWidth(56)
+        self.master_label.setStyleSheet(f"font-family:{theme.MONO}; color:{theme.TEXT_2}; font-size:11px;")
+        h.addWidget(self.master_label)
+        self.out_meter_l = Meter(width=7)
+        self.out_meter_r = Meter(width=7)
         self.out_meter_l.setFixedHeight(28)
         self.out_meter_r.setFixedHeight(28)
-        ml.addWidget(self.out_meter_l)
-        ml.addWidget(self.out_meter_r)
-        tb.addWidget(mw)
+        h.addWidget(self.out_meter_l)
+        h.addWidget(self.out_meter_r)
+        v.addWidget(bar)
+        v.addWidget(self.timeline, 1)
+        return page
 
-        act("Export…", "Export a stereo mix (WAV/MP3) or stems", self.export, "Ctrl+E")
-        act("Settings…", "Choose the mixer, sample rate and outputs", self.open_settings)
-        act("Folder", "Open this session's folder", self.open_folder)
-        self.a_update = act("Updates", "Check for a newer GH Studio", lambda: self.check_updates(manual=True))
-        if shortcuts.available():
-            act("Shortcuts", "Put GH Studio on the Desktop and in the Start menu", self.make_shortcuts)
+    def _build_shortcuts(self):
+        def key(seq, slot):
+            QShortcut(QKeySequence(seq), self, activated=slot)
+
+        key("Space", self.toggle_play)
+        key("Home", self.go_start)
+        key("Ctrl+R", self.toggle_record)
+        key("L", lambda: (self.b_loop.toggle(), self.toggle_loop(self.b_loop.isChecked())))
+        key("Ctrl+N", self.new_session)
+        key("Ctrl+O", self.open_session)
+        key("Ctrl+E", self.export)
+        key("Ctrl+-", lambda: self.timeline.zoom(1.5))
+        key("Ctrl+=", lambda: self.timeline.zoom(1 / 1.5))
+        key("Ctrl+0", self.timeline.zoom_to_fit)
+        for i in range(4):
+            key(f"Ctrl+{i + 1}", lambda i=i: self.show_view(i))
+
+    def show_view(self, i):
+        """0 Record, 1 Mixer, 2 Scenes, 3 Setup."""
+        self.view_group.button(i).setChecked(True)
+        if i == 0:
+            self.pages.setCurrentIndex(0)
+        else:
+            self.pages.setCurrentIndex(1)
+            self.live.show_section({1: "mixer", 2: "scenes", 3: "setup"}[i])
+        self.qs.setValue("view", i)
 
     def _build_status(self):
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        self.status_state = QLabel()
         self.status_device = QLabel()
         self.status_disk = QLabel()
         self.status_xruns = QLabel()
-        sb = self.statusBar()
+        self.status_version = QLabel(f"GH Studio {__version__}")
+        for w in (self.status_state, self.status_device, self.status_disk, self.status_xruns, self.status_version):
+            w.setStyleSheet(f"color:{theme.FAINT}; padding:0 8px; font-size:11px;")
+        self.status_device.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        sb.addWidget(self.status_state)
         sb.addWidget(self.status_device, 1)
         sb.addPermanentWidget(self.status_xruns)
         sb.addPermanentWidget(self.status_disk)
+        sb.addPermanentWidget(self.status_version)
+
+    def _update_state_label(self):
+        eng = self.engine
+        s = self.session
+        armed = sum(1 for t in s.tracks if t.armed) if s else 0
+        if eng.state == RECORDING:
+            dot, text = theme.REC, f"<b style='color:{theme.REC}'>Recording</b> · {armed} tracks"
+        elif eng.state == PLAYING:
+            dot, text = theme.ACCENT_HI, f"<b style='color:{theme.TEXT_2}'>Playing</b>"
+        elif eng.ready:
+            dot, text = theme.GOOD, f"<b style='color:{theme.TEXT_2}'>Ready to record</b> · {armed} tracks armed"
+        else:
+            dot, text = theme.WARN, f"<b style='color:{theme.WARN}'>Audio not running</b>"
+        html = f"<span style='color:{dot}'>●</span>&nbsp; {text}"
+        if html != getattr(self, "_state_html", None):
+            self._state_html = html
+            self.status_state.setText(html)
 
     # ------------------------------------------------------------ startup / settings
     def _startup(self):
@@ -203,8 +450,9 @@ class MainWindow(QMainWindow):
             return False
         mode = "virtual soundcheck (each track to its own output)" if self.engine.soundcheck else \
             f"mix on outputs {st.get('mix_l', 1)}/{st.get('mix_r', 2)}"
-        self.status_device.setText(f"{dev.name} [{dev.hostapi}] · {rate} Hz · {self.engine.n_in} in / "
+        self.status_device.setText(f"{dev.name} · {rate / 1000:g} kHz · {self.engine.n_in} in / "
                                    f"{self.engine.n_out} out · {mode}")
+        self.status_device.setToolTip(f"{dev.name} [{dev.hostapi}]")
         return True
 
     def open_settings(self):
@@ -286,6 +534,8 @@ class MainWindow(QMainWindow):
         self.master_label.setText(f"{s.master_db:+.1f} dB")
         self.qs.setValue("last_session", s.folder)
         self.setWindowTitle(f"{s.name} — {APP_NAME}")
+        self.session_label.setText(s.name)
+        self.session_label.setToolTip(s.folder)
         self.live.update_names()
 
     def _track_names(self):
@@ -425,6 +675,8 @@ class MainWindow(QMainWindow):
             self._last_state = state
         ins, trs, outs = eng.read_meters()
         self.timeline.update_meters(ins, trs)
+        cq_audio = eng.ready and eng.device is not None and not eng.device.is_demo
+        self.live.set_input_levels(ins if cq_audio else None)
         self.out_meter_l.set_level(float(outs[0]))
         self.out_meter_r.set_level(float(outs[1]))
         sr = eng.samplerate
@@ -439,10 +691,15 @@ class MainWindow(QMainWindow):
             self.rec_label.setText(f"● REC {fmt_time(eng.rec_frames, sr, ms=False)}")
         else:
             self.rec_label.setText("")
+        if self._disk_ticks_safe() % 10 == 0:
+            self._update_state_label()
         if getattr(self, "_disk_ticks", 0) % 60 == 0 and self.session:
             self._update_disk()
         self._disk_ticks = getattr(self, "_disk_ticks", 0) + 1
         self.status_xruns.setText(f"Dropouts: {eng.xruns}" if eng.xruns else "")
+
+    def _disk_ticks_safe(self):
+        return getattr(self, "_disk_ticks", 0)
 
     def _update_disk(self):
         try:
@@ -454,14 +711,15 @@ class MainWindow(QMainWindow):
         hours = free / (armed * self.engine.samplerate * bps * 3600)
         txt = f"Disk: {free / 1e9:.0f} GB free (≈{hours:.1f} h of recording)"
         self.status_disk.setText(txt)
-        self.status_disk.setStyleSheet("color:#ff5050;" if hours < 1 else "")
+        self.status_disk.setStyleSheet(f"color:{theme.REC if hours < 1 else theme.FAINT}; padding:0 8px; font-size:11px;")
 
     def _update_buttons(self, state):
         rec = state == RECORDING
-        self.a_play.setText("❚❚ Pause" if state == PLAYING else "▶ Play")
-        self.a_rec.setText("■ Stop recording" if rec else "● Record")
-        for a in (self.a_home, self.a_play):
-            a.setEnabled(not rec)
+        self.b_play.setIcon(theme.icon("pause" if state == PLAYING else "play"))
+        self._style_rec(rec)
+        for b in (self.b_home, self.b_play):
+            b.setEnabled(not rec)
+        self._update_state_label()
 
     # ------------------------------------------------------------ updates
     # ------------------------------------------------------------ shortcuts
@@ -584,26 +842,7 @@ class MainWindow(QMainWindow):
 
 
 def apply_dark_theme(app: QApplication):
-    app.setStyle("Fusion")
-    pal = QPalette()
-    base = QColor("#202226")
-    pal.setColor(QPalette.Window, QColor("#26292e"))
-    pal.setColor(QPalette.WindowText, QColor("#e8eaed"))
-    pal.setColor(QPalette.Base, base)
-    pal.setColor(QPalette.AlternateBase, QColor("#2b2e34"))
-    pal.setColor(QPalette.ToolTipBase, QColor("#2b2e34"))
-    pal.setColor(QPalette.ToolTipText, QColor("#e8eaed"))
-    pal.setColor(QPalette.Text, QColor("#e8eaed"))
-    pal.setColor(QPalette.Button, QColor("#33363c"))
-    pal.setColor(QPalette.ButtonText, QColor("#e8eaed"))
-    pal.setColor(QPalette.Highlight, QColor("#4fa3e0"))
-    pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
-    pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#6b7078"))
-    pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#6b7078"))
-    app.setPalette(pal)
-    app.setStyleSheet("QToolBar { spacing:4px; padding:4px; background:#2b2e34; border:0; }"
-                      "QToolButton { padding:4px 8px; }"
-                      "QLineEdit { background:#1b1d21; border:1px solid #3a3e45; border-radius:3px; padding:1px 4px; }")
+    theme.apply(app)
 
 
 def main():
