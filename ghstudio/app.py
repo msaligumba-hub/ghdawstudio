@@ -22,12 +22,16 @@ from .engine import AudioEngine, STOPPED, PLAYING, RECORDING
 from .session import Session, SESSION_FILE
 from .timeline import Timeline
 from .mixer import MixerPage
+from .scarlett import ScarlettPage
 from . import updater
 from . import shortcuts
 from . import theme
 from .widgets import fmt_time, Meter
 
 APP_NAME = "GH Studio"
+
+
+VIEWS = ("Record", "Mixer", "2i2", "Scenes", "Setup")
 
 
 def default_folder() -> str:
@@ -75,17 +79,17 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_record_page())
         self.pages.addWidget(self.live)
+        self.scarlett = ScarlettPage()
+        self.scarlett.audio_settings_requested.connect(self.open_settings)
+        self.pages.addWidget(self.scarlett)
+        QTimer.singleShot(300, self.scarlett.auto_connect)
         cl.addWidget(self.pages, 1)
         self.setCentralWidget(central)
         self._build_shortcuts()
         self._build_status()
         self._apply_compact(start_w < 1400)
-        last = self.qs.value("view", 0)
-        try:
-            last = int(last)
-        except (TypeError, ValueError):
-            last = 0
-        self.show_view(last if 0 <= last < 4 else 0)
+        last = self.qs.value("view_name", "Record") or "Record"
+        self.show_view(VIEWS.index(last) if last in VIEWS else 0)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -129,8 +133,9 @@ class MainWindow(QMainWindow):
         self.view_group = QButtonGroup(self)
         for i, (name, tip) in enumerate([("Record", "Record and play back every channel  (Ctrl+1)"),
                                          ("Mixer", "Control the CQ's faders, mutes, pans and sends  (Ctrl+2)"),
-                                         ("Scenes", "Recall scenes  (Ctrl+3)"),
-                                         ("Setup", "Connect to the mixer and set up recording  (Ctrl+4)")]):
+                                         ("2i2", "Control the Focusrite Scarlett 2i2  (Ctrl+3)"),
+                                         ("Scenes", "Recall scenes  (Ctrl+4)"),
+                                         ("Setup", "Connect to the mixer and set up recording  (Ctrl+5)")]):
             b = QPushButton(name)
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -192,7 +197,7 @@ class MainWindow(QMainWindow):
         self.pill = QPushButton("Mixer not connected")
         self.pill.setCursor(Qt.PointingHandCursor)
         self.pill.setToolTip("Connect to the CQ-18T")
-        self.pill.clicked.connect(lambda: self.show_view(3))
+        self.pill.clicked.connect(lambda: self.show_view(VIEWS.index("Setup")))
         h.addWidget(self.pill)
         self._connection_changed(False, "Mixer not connected")
 
@@ -374,18 +379,21 @@ class MainWindow(QMainWindow):
         key("Ctrl+-", lambda: self.timeline.zoom(1.5))
         key("Ctrl+=", lambda: self.timeline.zoom(1 / 1.5))
         key("Ctrl+0", self.timeline.zoom_to_fit)
-        for i in range(4):
+        for i in range(len(VIEWS)):
             key(f"Ctrl+{i + 1}", lambda i=i: self.show_view(i))
 
     def show_view(self, i):
-        """0 Record, 1 Mixer, 2 Scenes, 3 Setup."""
+        """The top bar's views, in VIEWS order."""
         self.view_group.button(i).setChecked(True)
-        if i == 0:
+        name = VIEWS[i]
+        if name == "Record":
             self.pages.setCurrentIndex(0)
+        elif name == "2i2":
+            self.pages.setCurrentWidget(self.scarlett)
         else:
             self.pages.setCurrentIndex(1)
-            self.live.show_section({1: "mixer", 2: "scenes", 3: "setup"}[i])
-        self.qs.setValue("view", i)
+            self.live.show_section({"Mixer": "mixer", "Scenes": "scenes", "Setup": "setup"}[name])
+        self.qs.setValue("view_name", name)
 
     def _build_status(self):
         sb = self.statusBar()
@@ -834,6 +842,9 @@ class MainWindow(QMainWindow):
         self.timeline.update_meters(ins, trs)
         cq_audio = eng.ready and eng.device is not None and not eng.device.is_demo
         self.live.set_input_levels(ins if cq_audio else None)
+        if self.pages.currentWidget() is self.scarlett:
+            fr_audio = cq_audio and any(k in eng.device.name.lower() for k in ("focusrite", "scarlett", "2i2"))
+            self.scarlett.set_input_levels(ins if fr_audio else None)
         self.out_meter_l.set_level(float(outs[0]))
         self.out_meter_r.set_level(float(outs[1]))
         sr = eng.samplerate
@@ -991,6 +1002,7 @@ class MainWindow(QMainWindow):
             self.stop()
         self.engine.close_stream()
         self.live.shutdown()
+        self.scarlett.shutdown()
         self._dirty = True
         self._save()
         self.timeline.peak_cache.shutdown()

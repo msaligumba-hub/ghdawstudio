@@ -2,7 +2,7 @@ GH STUDIO  -  multitrack recording and live mixing for the Allen & Heath CQ-18T
 ==============================================================================
 
 WHAT IT DOES
-The top bar has the four views (Record, Mixer, Scenes, Setup, also Ctrl+1-4), the
+The top bar has the five views (Record, Mixer, 2i2, Scenes, Setup, also Ctrl+1-5), the
 transport (go to start, play/pause, stop, the round red Record button, loop),
 the time, a badge showing whether the CQ is connected (click it to connect),
 Export, audio settings (gear) and a menu for sessions, updates and shortcuts.
@@ -53,6 +53,19 @@ and how many hours of recording the disk has room for.
   names.
   Soft keys 1-3 sit down the left of every Mixer page and work like the
   ones on the desk. Right-click one to label it (e.g. "Tap tempo").
+- 2i2: the Focusrite Scarlett 2i2 (4th Gen). Set each input's gain, start
+  Auto Gain, and switch 48V, Air, Air mode, Inst and Clip Safe, plus the
+  Direct Monitor mix (level, pan, mute and solo of inputs 1-2 and playback).
+  These go through Focusrite Control 2, which must be open:
+  1. Install loopMIDI (free, by Tobias Erichsen) and add a port.
+  2. Focusrite Control 2 > Preferences > Application > MIDI Control: pick that
+     port and All channels.
+  3. On the 2i2 page, pick the same port and press Connect.
+  Focusrite Control 2 doesn't report the 2i2's settings back, so the page shows
+  what GH Studio last sent; "Send all settings to the 2i2" makes them match.
+  Direct Monitor on/off and the headphone and speaker volume stay on the 2i2.
+  To record from the 2i2, choose Focusrite USB ASIO in the audio settings (the
+  gear) and start a new session. GH Studio records one interface at a time.
 - Scenes: recall scenes 1-100.
 - Setup: connect to the CQ (network IP or USB MIDI), the recording settings to
   make on the mixer, and what can only be set on the mixer.
