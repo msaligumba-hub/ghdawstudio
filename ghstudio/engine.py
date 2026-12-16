@@ -20,11 +20,12 @@ import soundfile as sf
 from . import audio_backend as ab
 from .peaks import Peaks, peaks_path
 from .session import Session, Track, db_to_gain
+from . import trackfx
 
 STOPPED, PLAYING, RECORDING = "stopped", "playing", "recording"
 
 CHUNK = 4096          # frames per read-ahead chunk
-READ_AHEAD = 16       # chunks (~1.4 s at 48 kHz)
+READ_AHEAD = 8        # chunks (~0.7 s at 48 kHz): effect changes are heard this much later
 
 
 class _Chunk:
@@ -130,6 +131,11 @@ class AudioEngine:
         return self.stream is not None
 
     # ------------------------------------------------------------------ session
+    def tracks_changed(self):
+        """Tracks were added or removed (only while stopped)."""
+        if self.session is not None:
+            self.track_peaks = np.zeros(len(self.session.tracks), dtype=np.float32)
+
     def set_session(self, session: Session):
         if self.state != STOPPED:
             self.stop()
@@ -256,6 +262,11 @@ class AudioEngine:
                     h = None
             handles.append(h)
         try:
+            chains = trackfx.chains_for(tracks, self.samplerate)
+        except Exception:
+            traceback.print_exc()
+            chains = [None] * len(tracks)
+        try:
             n_tr = len(tracks)
             while not stop.is_set():
                 n = CHUNK
@@ -279,6 +290,12 @@ class AudioEngine:
                         continue
                     dst = a - rel
                     data[dst:dst + len(x), i] = x
+                for i, (h, ch) in enumerate(zip(handles, chains)):
+                    if h is None or ch is None:
+                        continue
+                    ch.sync()                          # pick up changes made in the Effects window
+                    if ch.active:
+                        data[:, i] = ch.process(np.ascontiguousarray(data[:, i]))
                 chunk = _Chunk(gen, pos, data)
                 while not stop.is_set():
                     try:

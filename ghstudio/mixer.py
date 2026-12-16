@@ -2,7 +2,7 @@
 
 The Mixer view shows faders in two rows of 8 (inputs 1-8 over 9-16) with no scrolling, plus
 pages for the other faders, one channel's sends and the FX units, with a "Sends To" list on the
-right. Scenes (scene recall and soft keys) and Setup (connecting to the mixer) are their own
+right, and the three soft keys down the left. Scenes (scene recall) and Setup (connecting to the mixer) are their own
 views. Each fader can have your own name and colour, kept on this laptop (the CQ's own channel
 names and colours can't be set remotely). Only what Allen & Heath's CQ MIDI Protocol V1.2
 exposes is wired up; everything else is shown as "set on the mixer" so nobody is misled.
@@ -846,6 +846,118 @@ class Strip(QFrame):
         QTimer.singleShot(0, self._fit_name)
 
 
+class SendStrip(QFrame):
+    """A compact fader card on the FX page: a channel's send to one FX unit (or that unit's
+    send master / return). Its name and colour follow the channel's main fader card."""
+
+    def __init__(self, page, key, param, badge=None, title=None):
+        super().__init__()
+        self.page = page
+        self.key = key
+        self.title = title
+        self.setObjectName("sendstrip")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 6)
+        lay.setSpacing(3)
+        self.head = QFrame()
+        self.head.setObjectName("head")
+        self.head.setFixedHeight(26)
+        hl = QHBoxLayout(self.head)
+        hl.setContentsMargins(6, 0, 4, 0)
+        hl.setSpacing(5)
+        self.badge = QLabel(badge or strip_badge(key))
+        self.badge.setAlignment(Qt.AlignCenter)
+        self.badge.setMinimumWidth(20)
+        hl.addWidget(self.badge)
+        self.name = QLabel()
+        self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        hl.addWidget(self.name, 1)
+        lay.addWidget(self.head)
+        body = QVBoxLayout()
+        body.setContentsMargins(5, 0, 5, 0)
+        self.level = StripLevel(page, ACCENT, param=param)
+        body.addWidget(self.level, 1)
+        lay.addLayout(body, 1)
+        self.setMinimumWidth(52)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setStyleSheet("#sendstrip { border:1px solid #262d38; border-radius:9px;"
+                           " background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1a1f27, stop:1 #151a21); }")
+
+    def _source_strip(self):
+        st = self.page.strips.get(self.key)
+        if st is None and self.key.startswith("m-"):
+            st = self.page.master_strips.get(self.key[2:].replace("fx", "FX "))
+        return st
+
+    def label(self):
+        st = self._source_strip()
+        return self.title or (st.label() if st else self.key)
+
+    def color(self):
+        st = self._source_strip()
+        return st.color() if st else ACCENT
+
+    def refresh(self):
+        col = self.color()
+        self.badge.setStyleSheet(f"QLabel {{ background:{col}; color:{theme.readable_on(col)}; border-radius:4px;"
+                                 " font-size:10px; font-weight:800; padding:1px 4px; }")
+        self.name.setStyleSheet("QLabel { color:#f0f3f6; font-weight:700; font-size:12px; background:transparent; }")
+        self.head.setStyleSheet(f"#head {{ border:0; border-bottom:2px solid {col};"
+                                "border-top-left-radius:8px; border-top-right-radius:8px;"
+                                " background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+                                f" stop:0 {theme.mix('#1a1f27', col, 0.32)}, stop:1 #1a1f27); }}")
+        self.level.set_color(col)
+        self._fit()
+
+    def _fit(self):
+        fm = QFontMetrics(self.name.font())
+        self.name.setText(fm.elidedText(self.label(), Qt.ElideRight, max(20, self.name.width() - 2)))
+        self.name.setToolTip(self.label())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self._fit)
+
+
+class SoftKey(QPushButton):
+    """One of the CQ's three soft keys. It does whatever it's assigned to on the mixer;
+    right-click to give it your own label (kept on this laptop)."""
+
+    def __init__(self, page, n):
+        super().__init__()
+        self.page = page
+        self.n = n
+        self.setMinimumHeight(64)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._rename)
+        self.pressed.connect(lambda: page._soft_key(n, True))
+        self.released.connect(lambda: page._soft_key(n, False))
+        self.setStyleSheet(f"QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2a313c,"
+                           f" stop:1 #1f252e); border:1px solid {theme.BORDER_2}; border-radius:8px; color:{theme.TEXT};"
+                           " font-weight:700; font-size:11px; padding:4px 2px; }"
+                           "QPushButton:hover { border-color:#4a5462; }"
+                           f"QPushButton:pressed {{ background:{theme.ACCENT}; border-color:{theme.ACCENT_HI}; }}"
+                           "QPushButton:disabled { color:#3d444d; border-color:#20262f; background:#1a1f26; }")
+        self.refresh()
+
+    def label(self):
+        return self.page.qs.value(f"softkeys/{self.n}/name", "") or ""
+
+    def refresh(self):
+        name = self.label()
+        self.setText(f"{self.n}\n{name}" if name else f"{self.n}")
+        self.setToolTip(f"Soft key {self.n}{': ' + name if name else ''}\n"
+                        "Press it to do what it's assigned to on the mixer. Right-click to label it.")
+
+    def _rename(self, _pos=None):
+        text, ok = QInputDialog.getText(self, "Label soft key",
+                                        f"Label for soft key {self.n} (for example Mute FX, Tap tempo).\n"
+                                        "What the key does is set on the mixer.", text=self.label())
+        if ok:
+            self.page.qs.setValue(f"softkeys/{self.n}/name", text.strip()[:14])
+            self.refresh()
+
 
 # ======================================================================= the page
 SOURCE_BY_KEY = {s.key: s for s in cq.SOURCES}
@@ -943,6 +1055,7 @@ class MixerPage(QWidget):
         body = QHBoxLayout()
         body.setContentsMargins(14, 10, 14, 10)
         body.setSpacing(10)
+        body.addWidget(self._build_soft_keys())
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_home())
         self.stack.addWidget(self._build_fader())
@@ -1033,28 +1146,6 @@ class MixerPage(QWidget):
         row.addSpacing(12)
         row.addWidget(_hint("Recall only. Save and name scenes on the mixer or in the CQ app."), 1)
         cl.addLayout(row)
-        lay.addWidget(card)
-
-        card = _card()
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(16, 12, 16, 14)
-        cl.addWidget(_section("Soft keys"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.soft_keys = []
-        for n in range(1, 4):
-            b = QPushButton(f"Soft key {n}")
-            b.setMinimumHeight(54)
-            b.setMinimumWidth(150)
-            b.setStyleSheet(_btn_style() + "QPushButton { font-size:14px; }")
-            b.pressed.connect(lambda n=n: self._soft_key(n, True))
-            b.released.connect(lambda n=n: self._soft_key(n, False))
-            row.addWidget(b)
-            self.soft_keys.append(b)
-        row.addStretch(1)
-        cl.addLayout(row)
-        cl.addWidget(_hint("Each key does whatever it's assigned to on the mixer "
-                           "(CONFIG > CONTROL & NETWORK > Soft Controls)."))
         lay.addWidget(card)
 
         card = _card()
@@ -1237,50 +1328,136 @@ class MixerPage(QWidget):
 
     # ---- FX
     def _build_fx(self):
+        """Like the CQ app's FX page: the four FX units down the left, and under the one you
+        pick, each channel's own send to it, plus its send master and its return to Main LR.
+        The effect type and its settings (reverb size and so on) are only on the mixer."""
         w = QWidget()
-        lay = QVBoxLayout(w)
+        lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.fx_units = []
+
+        left = _card()
+        left.setFixedWidth(132)
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(9, 10, 9, 10)
+        ll.setSpacing(6)
+        ll.addWidget(_section("FX units"))
+        self.fx_unit_group = QButtonGroup(self)
+        self.fx_unit_buttons = []
+        self.fx_units = []          # the four FX return mutes
         for k in range(1, 5):
-            box = _card()
+            box = QFrame()
+            box.setObjectName("fxunit")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(14, 10, 14, 12)
-            t = QLabel(f"FX unit {k}")
-            t.setStyleSheet(f"font-size:15px; font-weight:700; color:{theme.TEXT};")
-            bl.addWidget(t)
-            cols = QHBoxLayout()
-            send = QVBoxLayout()
-            send.addWidget(_section("Send"))
-            sc = LevelControl(self, cq.master_level_param(f"FX {k}"))
-            send.addWidget(sc, 1)
-            ret = QVBoxLayout()
-            ret.addWidget(_section("To LR"))
-            rc = LevelControl(self, cq.level_param(SOURCE_BY_KEY[f"fx{k}"], "Main LR"))
-            ret.addWidget(rc, 1)
-            cols.addLayout(send)
-            cols.addLayout(ret)
-            bl.addLayout(cols, 1)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(3)
+            b = QPushButton(f"FX {k}")
+            b.setCheckable(True)
+            b.setMinimumHeight(52)
+            self.fx_unit_group.addButton(b, k)
+            self.fx_unit_buttons.append(b)
+            bl.addWidget(b)
             mute = ToggleControl(self, "MUTE", cq.mute_param(SOURCE_BY_KEY[f"fx{k}"]), on_text="MUTED")
             mute.setStyleSheet(Strip._button_qss(theme.BAD))
+            mute.setMinimumHeight(24)
+            mute.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             bl.addWidget(mute)
-            self._register(sc, rc, mute)
+            self._register(mute)
             self.fx_units.append(mute)
-            row.addWidget(box)
-        lay.addLayout(row, 1)
-        bottom = QHBoxLayout()
+            ll.addWidget(box)
+        self.fx_unit_group.idClicked.connect(self._show_fx_unit)
+        ll.addStretch(1)
         self.mute_all_fx = QPushButton("Mute all FX")
         self.mute_all_fx.setCheckable(True)
-        self.mute_all_fx.setMinimumHeight(40)
-        self.mute_all_fx.setStyleSheet(_btn_style(MUTE_RED))
+        self.mute_all_fx.setMinimumHeight(36)
+        self.mute_all_fx.setStyleSheet(Strip._button_qss(theme.BAD))
         self.mute_all_fx.toggled.connect(lambda on: [m.setChecked(on) for m in self.fx_units])
-        bottom.addWidget(self.mute_all_fx)
-        bottom.addWidget(_hint("Choose which channels go to each effect with the FX buttons in the Sends To list. "
-                               "The effect type and its settings are set on the mixer or in the CQ app."), 1)
-        lay.addLayout(bottom)
+        ll.addWidget(self.mute_all_fx)
+        lay.addWidget(left)
+
+        right = _card()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(14, 10, 14, 12)
+        rl.setSpacing(6)
+        head = QHBoxLayout()
+        self.fx_title = QLabel()
+        self.fx_title.setStyleSheet(f"font-size:17px; font-weight:700; color:{theme.TEXT};")
+        head.addWidget(self.fx_title)
+        head.addStretch(1)
+        h = _hint("Each channel's own amount of this effect. The effect type and its settings "
+                  "are set on the mixer or in the CQ app.")
+        h.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        h.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        head.addWidget(h, 1)
+        rl.addLayout(head)
+        self.fx_pages = QStackedWidget()
+        self.send_strips: list[SendStrip] = []
+        top_row = [f"ip{i}" for i in range(1, 9)] + ["st1", "st2"]
+        bottom_row = [f"ip{i}" for i in range(9, 17)] + ["usb", "bt"]
+        for k in range(1, 5):
+            pw = QWidget()
+            grid = QGridLayout(pw)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(6)
+            for r, keys in enumerate((top_row, bottom_row)):
+                for c, key in enumerate(keys):
+                    ss = SendStrip(self, key, cq.level_param(SOURCE_BY_KEY[key], f"FX {k}"))
+                    grid.addWidget(ss, r, c)
+                    self.send_strips.append(ss)
+                    self._register(ss.level)
+            gap = QFrame()
+            gap.setFixedWidth(1)
+            gap.setStyleSheet(f"background:{theme.BORDER_2};")
+            grid.addWidget(gap, 0, 10, 2, 1)
+            master = SendStrip(self, f"m-fx{k}", cq.master_level_param(f"FX {k}"), badge=f"FX{k}", title="Send")
+            ret = SendStrip(self, f"fx{k}", cq.level_param(SOURCE_BY_KEY[f"fx{k}"], "Main LR"), badge=f"FX{k}",
+                            title="Return")
+            master.setToolTip(f"The overall level going into FX {k}")
+            ret.setToolTip(f"How much of FX {k} comes back into Main LR")
+            grid.addWidget(master, 0, 11)
+            grid.addWidget(ret, 1, 11)
+            for ss in (master, ret):
+                self.send_strips.append(ss)
+                self._register(ss.level)
+            for c in range(12):
+                if c != 10:
+                    grid.setColumnStretch(c, 1)
+            self.fx_pages.addWidget(pw)
+        rl.addWidget(self.fx_pages, 1)
+        lay.addWidget(right, 1)
+        try:
+            unit = int(self.qs.value("fx_unit", 1))
+        except (TypeError, ValueError):
+            unit = 1
+        self._show_fx_unit(unit if 1 <= unit <= 4 else 1)
         return w
+
+    def _show_fx_unit(self, k):
+        self.fx_unit_buttons[k - 1].setChecked(True)
+        self.fx_pages.setCurrentIndex(k - 1)
+        self.qs.setValue("fx_unit", k)
+        self._refresh_fx_names()
+
+    def _refresh_fx_names(self):
+        if not hasattr(self, "fx_unit_buttons"):
+            return
+        k = self.fx_pages.currentIndex() + 1
+        for i, b in enumerate(self.fx_unit_buttons, 1):
+            st = self.strips.get(f"fx{i}")
+            name = st.label() if st else f"FX {i}"
+            col = st.color() if st else ACCENT
+            b.setText(f"FX {i}" if name == f"FX {i}" else f"FX {i}\n{name}")
+            b.setStyleSheet(f"QPushButton {{ background:#1a1f27; border:1px solid {theme.BORDER}; border-left:4px solid {col};"
+                            f" border-radius:7px; color:{theme.TEXT_2}; font-weight:700; font-size:12px;"
+                            " text-align:left; padding:4px 10px; }"
+                            "QPushButton:hover { background:#222833; }"
+                            f"QPushButton:checked {{ background:{theme.mix('#1a1f27', col, 0.35)}; border-color:{col};"
+                            " color:white; }")
+        st = self.strips.get(f"fx{k}")
+        name = st.label() if st else f"FX {k}"
+        self.fx_title.setText(f"Sends to FX {k}" + ("" if name == f"FX {k}" else f"  ·  {name}"))
+        for ss in self.send_strips:
+            ss.refresh()
 
     # ---- SETUP (connecting, plus what has to be set on the mixer)
     def _build_config(self):
@@ -1346,6 +1523,27 @@ class MixerPage(QWidget):
         return sa
 
     # ---- Sends To list
+    def _build_soft_keys(self):
+        """The CQ's three soft keys, always on the left like on the mixer and in the CQ app."""
+        w = _card()
+        w.setFixedWidth(64)
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(6, 10, 6, 10)
+        lay.setSpacing(8)
+        t = _section("Soft")
+        t.setAlignment(Qt.AlignCenter)
+        lay.addWidget(t)
+        self.soft_keys = [SoftKey(self, n) for n in range(1, 4)]
+        for b in self.soft_keys:
+            lay.addWidget(b)
+        lay.addStretch(1)
+        h = QLabel("Right-click to label")
+        h.setWordWrap(True)
+        h.setAlignment(Qt.AlignCenter)
+        h.setStyleSheet(f"color:{theme.FAINT}; font-size:9.5px;")
+        lay.addWidget(h)
+        return w
+
     def _build_sends_to(self):
         w = _card()
         w.setFixedWidth(134)
@@ -1407,6 +1605,8 @@ class MixerPage(QWidget):
                 self.qs.setValue("fader_page", i)
         else:
             self._show_page(2 if i == 4 else 3)
+        # the FX page has its own sends; the Sends To list is for the fader pages and Channel
+        self.sends_col.setVisible(self.section == "mixer" and i != 5)
 
     def _show_fader_page(self, i, save=True):
         self._show_view(i, save)
@@ -1432,10 +1632,12 @@ class MixerPage(QWidget):
                 st.custom_color = valid_color(color)
                 self.qs.setValue(f"strips/{k}/color", st.custom_color or "")
                 st.refresh()
+        self._refresh_fx_names()
         self._style_channel_buttons()
         self.strips_recolored.emit()
 
     def strip_changed(self, strip):
+        self._refresh_fx_names()
         self._style_channel_buttons()
         self.strips_recolored.emit()
         if strip.source is not None and strip.source == self.selected:
@@ -1508,6 +1710,7 @@ class MixerPage(QWidget):
             st = self.strips[f"ip{i + 1}"]
             st.track_name = names.get(i)
             st.refresh()
+        self._refresh_fx_names()
         self._style_channel_buttons()
         self.select_channel(self.selected)
 

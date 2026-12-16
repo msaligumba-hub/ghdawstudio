@@ -16,10 +16,22 @@ and how many hours of recording the disk has room for.
   colour you gave that input's fader on the Mixer.
   "Virtual soundcheck" sends each track back to the mixer on its own USB channel
   so you can mix last Sunday's band through the CQ.
+  Tracks: the Tracks button (above the tracks) adds a track or picks which
+  inputs get recorded (for example only inputs 1-16). Right-click a track's
+  name for Effects, Rename, Record from input and Remove. A removed track's
+  recordings stay in the session's Audio folder. Change tracks while stopped.
+  Effects: each track's FX button opens its effects: EQ (high-pass filter,
+  low, mid and high with a curve), compressor, reverb, and VST3 plugins
+  installed on the laptop. They change playback, virtual soundcheck and
+  export only. They don't change the recorded WAV files or the live sound in
+  the room (that's the mixer's own EQ and FX). The FX button turns blue when
+  an effect is on.
 - Mixer: controls the CQ itself over the network (or USB MIDI). The row under
   the top bar picks Inputs 1-16, ST / USB / BT / FX returns, Outputs (Main LR,
   Out 1-6, FX sends), DCAs (with mute groups), Channel (one channel's sends to
-  Out 1-6 and FX 1-4) or FX units (send and return levels, mutes). The "Sends to"
+  Out 1-6 and FX 1-4) or FX units: pick FX 1-4 on the left, then each
+  channel's send to that effect, the effect's send master and its return to
+  Main LR, and a mute per effect. The "Sends to"
   list on the right switches the faders to a monitor mix or FX send. Moving a
   fader on the desk moves it on screen too.
   Faders sit in two rows of 8 that fit the window with no scrolling: inputs 1-8
@@ -39,7 +51,9 @@ and how many hours of recording the disk has room for.
   these on the CQ: gain, 48V, polarity, input source, HPF, gate, PEQ,
   compressor, effect type and settings, AMM, Bluetooth, USB/SD settings,
   names.
-- Scenes: recall scenes 1-100 and press soft keys 1-3.
+  Soft keys 1-3 sit down the left of every Mixer page and work like the
+  ones on the desk. Right-click one to label it (e.g. "Tap tempo").
+- Scenes: recall scenes 1-100.
 - Setup: connect to the CQ (network IP or USB MIDI), the recording settings to
   make on the mixer, and what can only be set on the mixer.
 - Icon and shortcuts: the first time GH Studio.exe runs it puts "GH Studio",

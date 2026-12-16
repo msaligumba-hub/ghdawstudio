@@ -9,6 +9,7 @@ import numpy as np
 import soundfile as sf
 
 from .session import Session, Track, db_to_gain
+from . import trackfx
 
 BLOCK = 65536
 
@@ -45,6 +46,7 @@ def _mix_blocks(session: Session, start: int, end: int, tracks: list[Track], can
                 progress_span=(0.0, 1.0)):
     master = db_to_gain(session.master_db)
     handles = [sf.SoundFile(session.abspath(t.file)) for t in tracks]
+    chains = trackfx.chains_for(tracks, session.samplerate)
     try:
         total = end - start
         pos = start
@@ -53,8 +55,10 @@ def _mix_blocks(session: Session, start: int, end: int, tracks: list[Track], can
                 raise Cancelled()
             n = min(BLOCK, end - pos)
             mix = np.zeros((n, 2), dtype=np.float32)
-            for t, h in zip(tracks, handles):
+            for t, h, ch in zip(tracks, handles, chains):
                 x = _read(h, t, pos, n)
+                if ch is not None and ch.active:
+                    x = ch.process(np.zeros(n, dtype=np.float32) if x is None else x)   # zeros let reverb ring out
                 if x is None:
                     continue
                 l, r = t.pan_gains()
@@ -135,7 +139,7 @@ def export_stems(session: Session, folder: str, start: int | None = None, end: i
                  cancel: threading.Event | None = None, progress=None) -> list[str]:
     """One WAV per track, all the same length so they line up in any DAW.
 
-    with_mix_settings=True  -> stereo files with each track's volume and pan
+    with_mix_settings=True  -> stereo files with each track's volume, pan and effects
     with_mix_settings=False -> mono files exactly as recorded
     """
     start, end = _range(session, start, end)
@@ -151,6 +155,7 @@ def export_stems(session: Session, folder: str, start: int | None = None, end: i
         ch = 2 if with_mix_settings else 1
         l, r = t.pan_gains()
         g = t.gain
+        chain = trackfx.TrackChain(t, session.samplerate) if (with_mix_settings and trackfx.AVAILABLE) else None
         with sf.SoundFile(session.abspath(t.file)) as h, \
                 sf.SoundFile(path, "w", samplerate=session.samplerate, channels=ch, subtype="PCM_24") as out:
             pos = start
@@ -163,6 +168,8 @@ def export_stems(session: Session, folder: str, start: int | None = None, end: i
                 x = _read(h, t, pos, n)
                 if x is None:
                     x = np.zeros(n, dtype=np.float32)
+                if chain is not None and chain.active:
+                    x = chain.process(x)
                 if with_mix_settings:
                     y = np.stack([x * g * l, x * g * r], axis=1)
                 else:

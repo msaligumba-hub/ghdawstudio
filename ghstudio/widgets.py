@@ -150,6 +150,8 @@ class Meter(QWidget):
 class TrackHeader(QFrame):
     changed = Signal()          # anything the user changed (save the session)
     selected = Signal(object)
+    effects_requested = Signal(object)     # track
+    menu_requested = Signal(object, object)  # track, global position
 
     def __init__(self, track: Track, color: str, parent=None):
         super().__init__(parent)
@@ -183,7 +185,15 @@ class TrackHeader(QFrame):
         self.solo = self._button("S", "#1f6feb", "Solo (only soloed tracks play)", track.solo)
         for b in (self.arm, self.mute, self.solo):
             top.addWidget(b)
+        self.fx_btn = QToolButton()
+        self.fx_btn.setText("FX")
+        self.fx_btn.setFixedSize(30, 22)
+        self.fx_btn.setToolTip("Effects on this track: EQ, compressor, reverb and plugins")
+        self.fx_btn.clicked.connect(lambda: self.effects_requested.emit(self.track))
+        top.addWidget(self.fx_btn)
         col.addLayout(top)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda pos: self.menu_requested.emit(self.track, self.mapToGlobal(pos)))
 
         bottom = QHBoxLayout()
         bottom.setSpacing(6)
@@ -220,6 +230,18 @@ class TrackHeader(QFrame):
         outer.addWidget(self.meter)
         self._update_vol_label()
         self.set_color(color)
+        self.refresh_fx()
+
+    def refresh_fx(self):
+        """Light the FX button when an effect is on."""
+        from . import trackfx
+        on = trackfx.is_active(self.track)
+        names = trackfx.summary(self.track)
+        self.fx_btn.setToolTip(f"Effects: {names}" if on else "Effects on this track: EQ, compressor, reverb and plugins")
+        self.fx_btn.setStyleSheet("QToolButton { background:%s; color:%s; border:1px solid %s; border-radius:11px;"
+                                  " font-weight:800; font-size:10px; padding:0; }"
+                                  "QToolButton:hover { color:white; border-color:#4a5462; }"
+                                  % (("#1f6feb", "white", "#388bfd") if on else ("#212833", "#8b949e", "#303844")))
 
     def set_color(self, color: str):
         c = QColor(color)
@@ -282,6 +304,8 @@ class TrackHeader(QFrame):
         for w in (self.arm, self.mute, self.solo, self.vol, self.pan):
             w.blockSignals(False)
         self._update_vol_label()
+        self.inp.setText(f"{self.track.input_channel + 1}")
+        self.refresh_fx()
 
 
 class TimelineMouse:

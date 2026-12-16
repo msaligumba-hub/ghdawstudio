@@ -23,7 +23,7 @@ import urllib.request
 from . import __version__
 
 REPO = "msaligumba-hub/ghdawstudio"
-API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_RELEASES = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 ASSET_NAME = "GH-Studio-Windows.zip"
 USER_AGENT = f"GH-Studio/{__version__}"
@@ -57,16 +57,37 @@ class Release:
 
 
 def fetch_latest(timeout: float = 10.0) -> Release | None:
-    """The newest published release, or None if there isn't one yet."""
-    req = urllib.request.Request(API_LATEST, headers={"User-Agent": USER_AGENT,
-                                                      "Accept": "application/vnd.github+json"})
+    """The newest published release that has the Windows zip attached, or None.
+
+    Releases whose build hasn't attached the zip (still building, or failed) are skipped,
+    so nobody is offered an update with nothing to download."""
+    req = urllib.request.Request(API_RELEASES, headers={"User-Agent": USER_AGENT,
+                                                        "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return Release(json.load(r))
+            data = json.load(r)
     except urllib.error.HTTPError as e:
         if e.code == 404:          # no releases yet
             return None
         raise
+    return pick_release(data)
+
+
+def pick_release(data) -> Release | None:
+    best = None
+    for d in data if isinstance(data, list) else []:
+        if d.get("draft") or d.get("prerelease"):
+            continue
+        rel = Release(d)
+        if not rel.asset_url:
+            continue
+        try:
+            parse_version(rel.version)
+        except Exception:
+            continue
+        if best is None or parse_version(rel.version) > parse_version(best.version):
+            best = rel
+    return best
 
 
 def check_async(callback):

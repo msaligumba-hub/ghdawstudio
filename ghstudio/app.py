@@ -62,6 +62,9 @@ class MainWindow(QMainWindow):
         self.timeline.session_changed.connect(self.live.update_names)
         self.live.strips_recolored.connect(self.timeline.recolor)
         self.live.audio_settings_requested.connect(self.open_settings)
+        self.timeline.effects_requested.connect(self.open_effects)
+        self.timeline.track_menu_requested.connect(self._track_menu)
+        self._fx_dialogs = {}
 
         central = QWidget()
         cl = QVBoxLayout(central)
@@ -126,7 +129,7 @@ class MainWindow(QMainWindow):
         self.view_group = QButtonGroup(self)
         for i, (name, tip) in enumerate([("Record", "Record and play back every channel  (Ctrl+1)"),
                                          ("Mixer", "Control the CQ's faders, mutes, pans and sends  (Ctrl+2)"),
-                                         ("Scenes", "Recall scenes and press soft keys  (Ctrl+3)"),
+                                         ("Scenes", "Recall scenes  (Ctrl+3)"),
                                          ("Setup", "Connect to the mixer and set up recording  (Ctrl+4)")]):
             b = QPushButton(name)
             b.setCheckable(True)
@@ -315,6 +318,17 @@ class MainWindow(QMainWindow):
             b.setToolTip(tip)
             b.clicked.connect(slot)
             h.addWidget(b)
+        h.addSpacing(10)
+        self.tracks_btn = QPushButton(" Tracks")
+        self.tracks_btn.setIcon(theme.icon("plus", theme.TEXT_2))
+        self.tracks_btn.setIconSize(QSize(13, 13))
+        self.tracks_btn.setFixedHeight(28)
+        self.tracks_btn.setToolTip("Add or remove recording tracks and pick which inputs to record")
+        m = QMenu(self.tracks_btn)
+        m.addAction("Add a track…", self.add_track)
+        m.addAction("Choose inputs to record…", self.choose_inputs)
+        self.tracks_btn.setMenu(m)
+        h.addWidget(self.tracks_btn)
         h.addStretch(1)
         hint = QLabel("Click the ruler to move the playhead · drag to pick a part to loop or export")
         hint.setObjectName("hint")
@@ -525,6 +539,9 @@ class MainWindow(QMainWindow):
         self._set_session(s)
 
     def _set_session(self, s: Session):
+        for dlg in list(self._fx_dialogs.values()):
+            dlg.close()
+        self._fx_dialogs.clear()
         self.session = s
         self.engine.set_session(s)
         self.timeline.set_session(s)
@@ -542,6 +559,146 @@ class MainWindow(QMainWindow):
         if self.session is None:
             return {}
         return {t.input_channel: t.name for t in self.session.tracks}
+
+    # ------------------------------------------------------------ tracks
+    def _n_inputs(self) -> int:
+        return self.engine.n_in if self.engine.ready and self.engine.n_in else 24
+
+    def _mixer_name(self, ch):
+        st = self.live.strips.get(f"ip{ch + 1}") if ch < 16 else None
+        return st.custom_name.strip() if st is not None and st.custom_name else None
+
+    def _can_edit_tracks(self) -> bool:
+        if self.session is None:
+            return False
+        if self.engine.state != STOPPED:
+            QMessageBox.information(self, APP_NAME, "Stop playback or recording first, then change the tracks.")
+            return False
+        return True
+
+    def _tracks_edited(self):
+        self.engine.tracks_changed()
+        self.timeline.set_session(self.session, keep_view=True)
+        self._dirty = True
+        self._save()
+        self.live.update_names()
+        self._update_state_label()
+
+    def add_track(self):
+        if not self._can_edit_tracks():
+            return
+        used = {t.input_channel for t in self.session.tracks}
+        n = self._n_inputs()
+        free = [ch for ch in range(n) if ch not in used]
+        items = [f"Input {ch + 1}" + (f" · {self._mixer_name(ch)}" if self._mixer_name(ch) else "")
+                 for ch in range(n)]
+        start = free[0] if free else 0
+        item, ok = QInputDialog.getItem(self, "Add a track", "Record from:", items, start, False)
+        if not ok:
+            return
+        ch = items.index(item)
+        t = self.session.add_track(ch, self._mixer_name(ch))
+        if ch in used:
+            t.name = f"{t.name} 2"
+        self._tracks_edited()
+
+    def choose_inputs(self):
+        if not self._can_edit_tracks():
+            return
+        from .dialogs import InputsDialog
+        n = self._n_inputs()
+        used = {t.input_channel for t in self.session.tracks}
+        names = {ch: (self._mixer_name(ch) or "") for ch in range(n)}
+        dlg = InputsDialog(n, used, names, self)
+        if not dlg.exec():
+            return
+        want = dlg.selected()
+        drop = [t for t in self.session.tracks if t.input_channel not in want]
+        recorded = [t for t in drop if t.file or t.old_takes]
+        if recorded:
+            names_txt = ", ".join(t.name for t in recorded[:6]) + ("…" if len(recorded) > 6 else "")
+            if QMessageBox.question(
+                    self, "Remove tracks",
+                    f"{len(recorded)} of the tracks you unticked have recordings ({names_txt}).\n\n"
+                    "Remove them from this session? Their WAV files stay in the session's Audio folder.") \
+                    != QMessageBox.Yes:
+                return
+        for t in drop:
+            self._close_fx(t)
+            self.session.remove_track(t)
+        for ch in sorted(want - used):
+            self.session.add_track(ch, self._mixer_name(ch))
+        self._tracks_edited()
+
+    def _track_menu(self, track, pos):
+        m = QMenu(self)
+        m.addAction("Effects…", lambda: self.open_effects(track))
+        m.addAction("Rename…", lambda: self._rename_track(track))
+        sub = m.addMenu("Record from input")
+        for ch in range(self._n_inputs()):
+            a = sub.addAction(f"Input {ch + 1}", lambda ch=ch: self._set_track_input(track, ch))
+            a.setCheckable(True)
+            a.setChecked(ch == track.input_channel)
+        m.addSeparator()
+        m.addAction("Remove track…", lambda: self._remove_track(track))
+        m.exec(pos)
+
+    def _rename_track(self, track):
+        if not self._can_edit_tracks():
+            return
+        name, ok = QInputDialog.getText(self, "Rename track", "Track name:", text=track.name)
+        if ok and name.strip():
+            track.name = name.strip()[:40]
+            self._tracks_edited()
+
+    def _set_track_input(self, track, ch):
+        if not self._can_edit_tracks() or ch == track.input_channel:
+            return
+        track.input_channel = ch
+        track.output_channel = ch
+        self.session.tracks.sort(key=lambda t: t.input_channel)
+        self._tracks_edited()
+
+    def _remove_track(self, track):
+        if not self._can_edit_tracks():
+            return
+        extra = ("\n\nIts recordings stay in the session's Audio folder." if (track.file or track.old_takes)
+                 else "")
+        if QMessageBox.question(self, "Remove track", f"Remove the track “{track.name}”?{extra}") \
+                != QMessageBox.Yes:
+            return
+        self._close_fx(track)
+        self.session.remove_track(track)
+        self._tracks_edited()
+
+    # ------------------------------------------------------------ effects
+    def open_effects(self, track):
+        from .fxdialog import EffectsDialog
+        dlg = self._fx_dialogs.get(id(track))
+        if dlg is not None:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+            return
+        i = self.session.tracks.index(track) if self.session and track in self.session.tracks else 0
+        color = self.timeline._color(i, track)
+        dlg = EffectsDialog(track, color, self.session.samplerate if self.session else 48000, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.changed.connect(self._fx_changed)
+        dlg.destroyed.connect(lambda *_ , k=id(track): self._fx_dialogs.pop(k, None))
+        self._fx_dialogs[id(track)] = dlg
+        dlg.show()
+
+    def _fx_changed(self, track):
+        self._dirty = True
+        for h in self.timeline.headers:
+            if h.track is track:
+                h.refresh_fx()
+
+    def _close_fx(self, track):
+        dlg = self._fx_dialogs.pop(id(track), None)
+        if dlg is not None:
+            dlg.close()
 
     def _mark_dirty(self):
         self._dirty = True

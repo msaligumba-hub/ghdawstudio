@@ -16,3 +16,16 @@ def test_release_parsing():
                          "assets": [{"name": "other.zip", "browser_download_url": "u1"},
                                     {"name": updater.ASSET_NAME, "browser_download_url": "u2", "size": 5}]})
     assert r.version == "0.3.0" and r.asset_url == "u2" and r.asset_size == 5
+
+
+def test_pick_release_skips_empty_and_drafts():
+    zip_asset = {"name": updater.ASSET_NAME, "browser_download_url": "u", "size": 1}
+    data = [
+        {"tag_name": "v0.7.0", "draft": True, "assets": [zip_asset]},
+        {"tag_name": "v0.6.1", "prerelease": True, "assets": [zip_asset]},
+        {"tag_name": "v0.6.0", "assets": []},                 # build failed: no zip yet
+        {"tag_name": "v0.5.0", "assets": [zip_asset]},
+    ]
+    r = updater.pick_release(data)
+    assert r is not None and r.version == "0.5.0"
+    assert updater.pick_release([]) is None

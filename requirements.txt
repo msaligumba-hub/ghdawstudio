@@ -4,3 +4,4 @@ soundfile>=0.12
 PySide6-Essentials>=6.6
 lameenc>=1.7
 python-rtmidi>=1.5
+pedalboard>=0.9

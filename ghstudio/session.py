@@ -40,6 +40,7 @@ class Track:
     armed: bool = True
     color: str = ""
     old_takes: list = field(default_factory=list)
+    fx: dict = field(default_factory=dict)      # EQ, compressor, reverb, plugins (see trackfx.py)
 
     @property
     def gain(self) -> float:
@@ -106,6 +107,22 @@ class Session:
                 t.pan = 1.0
         s.save()
         return s
+
+    def add_track(self, input_channel: int, name: str | None = None) -> Track:
+        """A new track recording from `input_channel`, placed in input order."""
+        t = Track(name=name or default_track_name(input_channel), input_channel=input_channel,
+                  output_channel=input_channel)
+        i = len(self.tracks)
+        for k, other in enumerate(self.tracks):
+            if other.input_channel > input_channel:
+                i = k
+                break
+        self.tracks.insert(i, t)
+        return t
+
+    def remove_track(self, track: Track) -> None:
+        """Take a track out of the session. Its recordings stay in the Audio folder."""
+        self.tracks = [t for t in self.tracks if t is not track]
 
     def new_take_path(self, track: Track, take_no: int) -> str:
         safe = re.sub(r"[^A-Za-z0-9 _-]+", "", track.name).strip() or f"Ch{track.input_channel + 1}"

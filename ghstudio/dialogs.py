@@ -7,7 +7,7 @@ import threading
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QFormLayout, QComboBox, QSpinBox, QCheckBox, QDialogButtonBox,
                                QLabel, QLineEdit, QPushButton, QHBoxLayout, QVBoxLayout, QFileDialog,
-                               QGroupBox, QRadioButton, QProgressDialog, QMessageBox, QWidget)
+                               QGroupBox, QRadioButton, QProgressDialog, QMessageBox, QWidget, QGridLayout)
 
 from . import audio_backend as ab
 from . import export
@@ -240,7 +240,7 @@ class ExportDialog(QDialog):
         sl = QVBoxLayout(st)
         self.stems = QCheckBox("Export stems")
         sl.addWidget(self.stems)
-        self.stems_mix = QRadioButton("With each track's volume and pan (stereo files)")
+        self.stems_mix = QRadioButton("With each track's volume, pan and effects (stereo files)")
         self.stems_raw = QRadioButton("Exactly as recorded (mono files)")
         self.stems_raw.setChecked(True)
         sl.addWidget(self.stems_mix)
@@ -332,3 +332,42 @@ class ExportDialog(QDialog):
 
         timer.timeout.connect(tick)
         timer.start(100)
+
+
+class InputsDialog(QDialog):
+    """Tick the inputs that get a recording track."""
+
+    def __init__(self, n_inputs: int, used: set, names: dict, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Choose inputs to record")
+        lay = QVBoxLayout(self)
+        info = QLabel("Each ticked input gets its own track. On the CQ-18T, inputs 1-16 are the 16 channels, "
+                      "then come the stereo pairs (17-24).")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        self.boxes = []
+        rows = 8
+        for ch in range(n_inputs):
+            label = f"Input {ch + 1}" + (f" · {names[ch]}" if names.get(ch) else "")
+            cb = QCheckBox(label)
+            cb.setChecked(ch in used)
+            grid.addWidget(cb, ch % rows, ch // rows)
+            self.boxes.append(cb)
+        lay.addLayout(grid)
+        quick = QHBoxLayout()
+        for text, fn in (("All", lambda ch: True), ("None", lambda ch: False),
+                         ("Inputs 1-16", lambda ch: ch < 16)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, fn=fn: [cb.setChecked(fn(i)) for i, cb in enumerate(self.boxes)])
+            quick.addWidget(b)
+        quick.addStretch(1)
+        lay.addLayout(quick)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def selected(self) -> set:
+        return {i for i, cb in enumerate(self.boxes) if cb.isChecked()}

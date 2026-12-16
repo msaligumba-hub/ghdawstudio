@@ -15,6 +15,8 @@ from .widgets import (ViewState, PeakCache, TrackHeader, TrackLane, Ruler, HEADE
 class Timeline(QWidget):
     session_changed = Signal()     # user changed something worth saving
     seeked = Signal()
+    effects_requested = Signal(object)        # track
+    track_menu_requested = Signal(object, object)   # track, global position
 
     def __init__(self, engine: AudioEngine, parent=None, color_for=None):
         super().__init__(parent)
@@ -62,7 +64,7 @@ class Timeline(QWidget):
         outer.addLayout(bottom)
 
     # ------------------------------------------------------------ setup
-    def set_session(self, session: Session):
+    def set_session(self, session: Session, keep_view: bool = False):
         self.session = session
         self.view.samplerate = session.samplerate
         for w in self.headers + self.lanes:
@@ -81,6 +83,8 @@ class Timeline(QWidget):
             h.setSpacing(0)
             hdr = TrackHeader(t, color)
             hdr.changed.connect(self._header_changed)
+            hdr.effects_requested.connect(self.effects_requested)
+            hdr.menu_requested.connect(self.track_menu_requested)
             lane = TrackLane(t, color, self.view, self)
             h.addWidget(hdr)
             h.addWidget(lane, 1)
@@ -88,7 +92,10 @@ class Timeline(QWidget):
             self.headers.append(hdr)
             self.lanes.append(lane)
         self.rows_layout.addStretch(1)
-        self.zoom_to_fit()
+        if keep_view:
+            self._view_changed()
+        else:
+            self.zoom_to_fit()
 
     def _color(self, i, t):
         """A track's own colour, else its mixer fader's colour, else one from the palette."""
