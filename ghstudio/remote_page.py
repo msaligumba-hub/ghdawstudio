@@ -343,7 +343,7 @@ function render(){
   $("play-ic").innerHTML = s.state==="playing" ? '<rect x="6.5" y="5.5" width="4" height="13" rx="1"/><rect x="13.5" y="5.5" width="4" height="13" rx="1"/>' : '<path d="M8 5.5l11 6.5-11 6.5z"/>';
   $("b-start").disabled = $("b-play").disabled = s.state==="recording";
   const n = $("mix-note");
-  n.className = "note" + (m.connected ? "" : " warn");
+  n.classList.toggle("warn", !m.connected);
   n.textContent = m.connected ? "Changes here change the live sound straight away." :
     "GH Studio isn't connected to the CQ. Connect it on the laptop in Setup.";
   drawInputs(s); drawOutputs(s); drawTracks(s);
