@@ -21,6 +21,7 @@ from . import audio_backend as ab
 from .peaks import Peaks, peaks_path
 from .session import Session, Track, db_to_gain
 from . import trackfx
+from . import edit
 
 STOPPED, PLAYING, RECORDING = "stopped", "playing", "recording"
 
@@ -152,6 +153,12 @@ class AudioEngine:
         if self.state == PLAYING:
             self._start_reader(pos)
 
+    def edits_changed(self):
+        """Cuts, volume or fades changed: while playing, carry on with the new version."""
+        if self.state == PLAYING and self.session is not None:
+            self._end_at = self.session.length + self.samplerate
+            self._start_reader(self.position)
+
     def play(self) -> bool:
         if not self.ready or self.session is None or self.state != STOPPED:
             return False
@@ -261,6 +268,7 @@ class AudioEngine:
                 except Exception:
                     h = None
             handles.append(h)
+        clip_lists = [edit.clips(t) for t in tracks]     # edits only change while stopped
         try:
             chains = trackfx.chains_for(tracks, self.samplerate)
         except Exception:
@@ -279,17 +287,9 @@ class AudioEngine:
                 for i, (t, h) in enumerate(zip(tracks, handles)):
                     if h is None:
                         continue
-                    rel = pos - t.offset
-                    a, b = max(rel, 0), min(rel + n, t.length)
-                    if b <= a:
-                        continue
-                    try:
-                        h.seek(a)
-                        x = h.read(b - a, dtype="float32", always_2d=True)[:, 0]
-                    except Exception:
-                        continue
-                    dst = a - rel
-                    data[dst:dst + len(x), i] = x
+                    x = edit.render(t, h, pos, n, clip_lists[i])
+                    if x is not None:
+                        data[:, i] = x
                 for i, (h, ch) in enumerate(zip(handles, chains)):
                     if h is None or ch is None:
                         continue
@@ -437,10 +437,12 @@ class AudioEngine:
                 except Exception:
                     pass
             if t.file:
-                t.old_takes.append({"file": t.file, "offset": t.offset, "length": t.length})
+                t.old_takes.append({"file": t.file, "offset": t.offset, "length": t.length,
+                                    "edits": list(t.edits)})
             t.file = rel
             t.offset = self.rec_start
             t.length = self.rec_frames
+            t.edits = []                 # a new take starts unedited
         self._rec_files = []
         s.samplerate = self.samplerate
         s.save()

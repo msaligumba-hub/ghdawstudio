@@ -26,6 +26,18 @@ and how many hours of recording the disk has room for.
   export only. They don't change the recorded WAV files or the live sound in
   the room (that's the mixer's own EQ and FX). The FX button turns blue when
   an effect is on.
+  Edit: cut and change the volume of recordings. Click a track to pick it
+  (Ctrl+click for more), or drag across tracks to select a part of them; the
+  ruler selects all tracks. Then, from the Edit button or the keys:
+  Split at the playhead (S), Delete the selected part (Delete; it leaves
+  silence and nothing moves), Keep only the selected part, Change volume
+  (Ctrl+G, in dB: the selected part, or the whole recording when nothing is
+  selected), Fade in / Fade out over the selected part, Undo (Ctrl+Z) and Redo
+  (Ctrl+Y). Double-click a piece to select it. Cuts get a tiny fade so they
+  don't click. Edits change playback, virtual soundcheck and export; the WAV
+  files stay as recorded, and "Undo all edits" (right-click a track) puts a
+  track back. A new take on a track starts without edits. To make the level
+  louder while recording, turn up the gain on the CQ.
 - Mixer: controls the CQ itself over the network (or USB MIDI). The row under
   the top bar picks Inputs 1-16, ST / USB / BT / FX returns, Outputs (Main LR,
   Out 1-6, FX sends), DCAs (with mute groups), Channel (one channel's sends to

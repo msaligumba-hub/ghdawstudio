@@ -10,6 +10,7 @@ import soundfile as sf
 
 from .session import Session, Track, db_to_gain
 from . import trackfx
+from . import edit
 
 BLOCK = 65536
 
@@ -19,15 +20,8 @@ class Cancelled(Exception):
 
 
 def _read(h: sf.SoundFile, t: Track, pos: int, n: int) -> np.ndarray | None:
-    rel = pos - t.offset
-    a, b = max(rel, 0), min(rel + n, t.length)
-    if b <= a:
-        return None
-    h.seek(a)
-    x = h.read(b - a, dtype="float32", always_2d=True)[:, 0]
-    out = np.zeros(n, dtype=np.float32)
-    out[a - rel:a - rel + len(x)] = x
-    return out
+    """The track's audio (with its cuts, volume changes and fades) for pos..pos+n."""
+    return edit.render(t, h, pos, n)
 
 
 def _range(session: Session, start: int | None, end: int | None) -> tuple[int, int]:

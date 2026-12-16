@@ -203,6 +203,14 @@ def icon(name: str, color: str = TEXT_2, size: int = 40) -> QIcon:
         p.drawLine(QPointF(8 * s, 10.5 * s), QPointF(13 * s, 10.5 * s))
         if name == "zoom-in":
             p.drawLine(QPointF(10.5 * s, 8 * s), QPointF(10.5 * s, 13 * s))
+    elif name == "cut":
+        pen = QPen(c, 2 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(7 * s, 17.5 * s), 3 * s, 3 * s)
+        p.drawEllipse(QPointF(17 * s, 17.5 * s), 3 * s, 3 * s)
+        p.drawLine(QPointF(9 * s, 15 * s), QPointF(18 * s, 4 * s))
+        p.drawLine(QPointF(15 * s, 15 * s), QPointF(6 * s, 4 * s))
     elif name == "plus":
         p.setPen(QPen(c, 2.6 * s, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(12 * s, 5 * s), QPointF(12 * s, 19 * s))

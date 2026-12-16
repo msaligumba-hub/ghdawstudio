@@ -41,6 +41,7 @@ class Track:
     color: str = ""
     old_takes: list = field(default_factory=list)
     fx: dict = field(default_factory=dict)      # EQ, compressor, reverb, plugins (see trackfx.py)
+    edits: list = field(default_factory=list)   # clips cut from the take (see edit.py); empty = whole take
 
     @property
     def gain(self) -> float:
@@ -55,7 +56,12 @@ class Track:
 
     @property
     def end(self) -> int:
-        return self.offset + self.length if self.file else 0
+        if not self.file:
+            return 0
+        if self.edits:
+            from .edit import track_end
+            return track_end(self)
+        return self.offset + self.length
 
 
 @dataclass

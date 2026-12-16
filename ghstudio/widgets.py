@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QWidget, QFrame, QHBoxLayout, QVBoxLayout, QLineE
 
 from .peaks import Peaks, build_peaks, peaks_path
 from .session import Session, Track
+from . import edit
 
 HEADER_W = 360
 ROW_H = 66
@@ -229,8 +230,19 @@ class TrackHeader(QFrame):
         self.meter = Meter(self, width=8)
         outer.addWidget(self.meter)
         self._update_vol_label()
+        self._selected = False
         self.set_color(color)
         self.refresh_fx()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.selected.emit((self.track, bool(e.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier))))
+        super().mousePressEvent(e)
+
+    def set_selected(self, on: bool):
+        if on != self._selected:
+            self._selected = on
+            self.set_color(self._color)
 
     def refresh_fx(self):
         """Light the FX button when an effect is on."""
@@ -244,10 +256,12 @@ class TrackHeader(QFrame):
                                   % (("#1f6feb", "white", "#388bfd") if on else ("#212833", "#8b949e", "#303844")))
 
     def set_color(self, color: str):
+        self._color = color
         c = QColor(color)
         lum = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+        bg = "#1d2a3a" if getattr(self, "_selected", False) else "#151a21"
         self.setStyleSheet(f"#trackHeader {{ border-left:4px solid {color}; border-bottom:1px solid #0e1116;"
-                           " border-right:1px solid #262c36; background:#151a21; }")
+                           f" border-right:1px solid #262c36; background:{bg}; }}")
         self.inp.setStyleSheet(f"QLabel {{ background:{color}; color:{'#0e1116' if lum > 140 else '#ffffff'};"
                                " border-radius:4px; font-size:10px; font-weight:800; padding:1px 4px; }")
 
@@ -309,29 +323,51 @@ class TrackHeader(QFrame):
 
 
 class TimelineMouse:
-    """Shared click/drag behaviour for lanes and ruler: click seeks, drag selects."""
+    """Shared click/drag behaviour for lanes and ruler: click seeks, drag selects.
+    On a track, a click also picks that track and a drag picks the tracks it crosses;
+    on the ruler, both pick all tracks."""
 
     def _tm_init(self, view: ViewState, timeline):
         self.view = view
         self.timeline = timeline
         self._press_x = None
+        self._press_lane = None
+
+    def _lane_index(self):
+        lanes = getattr(self.timeline, "lanes", [])
+        return lanes.index(self) if self in lanes else None
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self._press_x = e.position().x()
+            self._press_lane = self._lane_index()
 
     def mouseMoveEvent(self, e):
         if self._press_x is not None and abs(e.position().x() - self._press_x) > 3:
             a = self.view.sample_at(self._press_x)
             b = self.view.sample_at(e.position().x())
-            self.timeline.set_selection(min(a, b), max(a, b))
+            lanes = None
+            if self._press_lane is not None:
+                cur = self.timeline.lane_index_at(self.mapToGlobal(e.position().toPoint()))
+                if cur is None:
+                    cur = self._press_lane
+                lanes = (min(self._press_lane, cur), max(self._press_lane, cur))
+            self.timeline.set_selection(min(a, b), max(a, b), lanes)
 
     def mouseReleaseEvent(self, e):
         if self._press_x is not None and abs(e.position().x() - self._press_x) <= 3:
             if e.modifiers() & Qt.ShiftModifier:
-                self.timeline.set_selection(0, 0)
+                self.timeline.set_selection(0, 0, None)
+            elif self._press_lane is not None:
+                self.timeline.select_tracks((self._press_lane, self._press_lane))
+            else:
+                self.timeline.select_tracks(None)
             self.timeline.seek_requested(self.view.sample_at(e.position().x()))
         self._press_x = None
+        self._press_lane = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.timeline.double_clicked(self._lane_index(), self.view.sample_at(e.position().x()))
 
     def wheelEvent(self, e):
         self.timeline.wheel(e, e.position().x())
@@ -373,43 +409,94 @@ class TrackLane(TimelineMouse, QWidget):
         p.fillRect(0, h - 1, w, 1, QColor("#0b0e12"))
         tl = self.timeline
         live, offset, length = tl.live_region(self.track)
-        if live is None:
-            offset, length = self.track.offset, self.track.length
         peaks = self._peaks()
-        if peaks is not None and (length > 0 or live is not None):
-            x_start = max(0, int(self.view.x_of(offset)))
-            x_end = min(w, int(math.ceil(self.view.x_of(offset + length))) + 1) if live is None else w
-            if x_end > x_start:
-                first = self.view.sample_at(x_start) - offset
-                res = peaks.columns(first, self.view.samples_per_px, x_end - x_start)
-                if res is not None:
-                    mn, mx, valid = res
-                    audible = tl.session.audible(self.track)
-                    col = QColor(self.color)
-                    if not audible:
-                        col = QColor("#5a5e66")
-                    bg = QColor(col)
-                    bg.setAlpha(38)
-                    vis = np.nonzero(valid)[0]
-                    if len(vis):
-                        bx0 = x_start + vis[0]
-                        bx1 = x_start + vis[-1] + 1
-                        p.fillRect(bx0, 2, bx1 - bx0, h - 5, bg)
-                        edge = QColor(col)
-                        edge.setAlpha(150)
-                        p.fillRect(bx0, 2, bx1 - bx0, 2, edge)
-                        mid = (h - 2) / 2
-                        amp = (h - 8) / 2
-                        top = [QPointF(x_start + i, mid - max(mx[i], 0.004) * amp) for i in vis]
-                        bot = [QPointF(x_start + i, mid - min(mn[i], -0.004) * amp) for i in vis[::-1]]
-                        p.setPen(Qt.NoPen)
-                        p.setBrush(col)
-                        p.drawPolygon(QPolygonF(top + bot))
-                        p.setPen(QColor("#e6edf3"))
-                        p.setFont(QFont(p.font().family(), 8))
-                        p.drawText(bx0 + 4, 13, self.track.name)
+        if peaks is not None:
+            if live is not None:
+                regions = [(offset, 0, None, 0.0, 0, 0)]
+            else:
+                regions = [(c.start, c.src, c.len, c.gain_db, c.fade_in, c.fade_out)
+                           for c in edit.clips(self.track)]
+            audible = tl.session.audible(self.track)
+            col = QColor(self.color) if audible else QColor("#5a5e66")
+            for i, r in enumerate(regions):
+                self._draw_clip(p, peaks, col, *r, label=(i == 0 or len(regions) > 1))
         p.end()
         return pm
+
+    def _draw_clip(self, p, peaks, col, start, src, length, gain_db, fade_in, fade_out, label=True):
+        w, h = self.width(), self.height()
+        x_start = max(0, int(self.view.x_of(start)))
+        x_end = w if length is None else min(w, int(math.ceil(self.view.x_of(start + length))) + 1)
+        if x_end <= x_start:
+            return
+        first = self.view.sample_at(x_start) - start + src
+        res = peaks.columns(first, self.view.samples_per_px, x_end - x_start)
+        if res is None:
+            return
+        mn, mx, valid = res
+        if length is not None:
+            # only this clip's part of the take
+            pos = self.view.sample_at(x_start) + np.arange(x_end - x_start) * self.view.samples_per_px - start
+            valid = valid & (pos >= -self.view.samples_per_px) & (pos < length)
+        vis = np.nonzero(valid)[0]
+        if not len(vis):
+            return
+        g = 10 ** (gain_db / 20.0)
+        mn = mn * g
+        mx = mx * g
+        if length is not None and (fade_in or fade_out):
+            rel = self.view.sample_at(x_start) + np.arange(x_end - x_start) * self.view.samples_per_px - start
+            env = np.ones(len(rel), dtype=np.float32)
+            if fade_in:
+                env = np.minimum(env, np.clip(rel / fade_in, 0, 1))
+            if fade_out:
+                env = np.minimum(env, np.clip((length - rel) / fade_out, 0, 1))
+            mn = mn * env
+            mx = mx * env
+        bx0 = x_start + vis[0]
+        bx1 = x_start + vis[-1] + 1
+        bg = QColor(col)
+        bg.setAlpha(38)
+        p.fillRect(bx0, 2, bx1 - bx0, h - 5, bg)
+        edge = QColor(col)
+        edge.setAlpha(150)
+        p.fillRect(bx0, 2, bx1 - bx0, 2, edge)
+        mid = (h - 2) / 2
+        amp = (h - 8) / 2
+        top = [QPointF(x_start + i, mid - max(min(mx[i], 1.0), 0.004) * amp) for i in vis]
+        bot = [QPointF(x_start + i, mid - min(max(mn[i], -1.0), -0.004) * amp) for i in vis[::-1]]
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPolygon(QPolygonF(top + bot))
+        if length is not None:
+            # clip edges, and the fade shapes
+            p.setRenderHint(QPainter.Antialiasing, True)
+            line = QColor("#e6edf3")
+            line.setAlpha(120)
+            p.setPen(QPen(line, 1))
+            xs = self.view.x_of(start)
+            xe = self.view.x_of(start + length)
+            if 0 <= xs <= w:
+                p.drawLine(QPointF(xs, 2), QPointF(xs, h - 3))
+            if 0 <= xe <= w:
+                p.drawLine(QPointF(xe, 2), QPointF(xe, h - 3))
+            fade_pen = QPen(QColor("#e6edf3"), 1.2)
+            p.setPen(fade_pen)
+            if fade_in:
+                p.drawLine(QPointF(xs, h - 3), QPointF(self.view.x_of(start + fade_in), 4))
+            if fade_out:
+                p.drawLine(QPointF(self.view.x_of(start + length - fade_out), 4), QPointF(xe, h - 3))
+            p.setRenderHint(QPainter.Antialiasing, False)
+        if label and bx1 - bx0 > 30:
+            p.setPen(QColor("#e6edf3"))
+            p.setFont(QFont(p.font().family(), 8))
+            text = self.track.name
+            if gain_db:
+                text = f"{gain_db:+.1f} dB  " + text
+            p.save()
+            p.setClipRect(bx0 + 2, 0, bx1 - bx0 - 6, h)
+            p.drawText(bx0 + 5, 13, text)
+            p.restore()
 
     def paintEvent(self, e):
         if self._cache is None or self._cache.width() != self.width():
@@ -418,9 +505,9 @@ class TrackLane(TimelineMouse, QWidget):
         p.drawPixmap(0, 0, self._cache)
         tl = self.timeline
         s = tl.session
-        if s.sel_end > s.sel_start:
+        if s.sel_end > s.sel_start and tl.is_picked(self.track):
             x0, x1 = self.view.x_of(s.sel_start), self.view.x_of(s.sel_end)
-            p.fillRect(QRectF(x0, 0, x1 - x0, self.height()), QColor(255, 255, 255, 28))
+            p.fillRect(QRectF(x0, 0, x1 - x0, self.height()), QColor(255, 255, 255, 34))
         x = self.view.x_of(tl.playhead())
         if -2 <= x <= self.width() + 2:
             p.fillRect(QRectF(x, 0, 1.5, self.height()), QColor("#ff5050" if tl.is_recording() else "#ffffff"))

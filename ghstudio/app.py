@@ -26,6 +26,7 @@ from .scarlett import ScarlettPage
 from . import updater
 from . import shortcuts
 from . import theme
+from . import edit as edit_mod
 from .widgets import fmt_time, Meter
 
 APP_NAME = "GH Studio"
@@ -334,8 +335,39 @@ class MainWindow(QMainWindow):
         m.addAction("Choose inputs to record…", self.choose_inputs)
         self.tracks_btn.setMenu(m)
         h.addWidget(self.tracks_btn)
+        self.edit_btn = QPushButton(" Edit")
+        self.edit_btn.setIcon(theme.icon("cut", theme.TEXT_2))
+        self.edit_btn.setIconSize(QSize(13, 13))
+        self.edit_btn.setFixedHeight(28)
+        self.edit_btn.setToolTip("Cut, change the volume of, and fade the recordings")
+        em = QMenu(self.edit_btn)
+        self._edit_actions = {}
+        for key_, text, seq, slot in (
+                ("split", "Split at the playhead", "S", self.edit_split),
+                ("delete", "Delete the selected part", "Delete", self.edit_delete),
+                ("keep", "Keep only the selected part", "", self.edit_keep),
+                (None, None, None, None),
+                ("volume", "Change volume…", "Ctrl+G", self.edit_volume),
+                ("fade_in", "Fade in over the selected part", "", lambda: self.edit_fade("in")),
+                ("fade_out", "Fade out over the selected part", "", lambda: self.edit_fade("out")),
+                (None, None, None, None),
+                ("undo", "Undo", "Ctrl+Z", self.edit_undo),
+                ("redo", "Redo", "Ctrl+Y", self.edit_redo),
+                (None, None, None, None),
+                ("reset", "Undo all edits on these tracks…", "", self.edit_reset)):
+            if key_ is None:
+                em.addSeparator()
+                continue
+            a = em.addAction(text, slot)
+            if seq:
+                a.setShortcut(QKeySequence(seq))
+                a.setShortcutContext(Qt.WidgetShortcut)   # the window shortcuts below do the work
+            self._edit_actions[key_] = a
+        em.aboutToShow.connect(self._update_edit_menu)
+        self.edit_btn.setMenu(em)
+        h.addWidget(self.edit_btn)
         h.addStretch(1)
-        hint = QLabel("Click the ruler to move the playhead · drag to pick a part to loop or export")
+        hint = QLabel("Click a track to pick it · drag across tracks to select a part · S splits, Delete cuts")
         hint.setObjectName("hint")
         hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -379,6 +411,13 @@ class MainWindow(QMainWindow):
         key("Ctrl+-", lambda: self.timeline.zoom(1.5))
         key("Ctrl+=", lambda: self.timeline.zoom(1 / 1.5))
         key("Ctrl+0", self.timeline.zoom_to_fit)
+        key("S", self.edit_split)
+        key("Delete", self.edit_delete)
+        key("Backspace", self.edit_delete)
+        key("Ctrl+G", self.edit_volume)
+        key("Ctrl+Z", self.edit_undo)
+        key("Ctrl+Y", self.edit_redo)
+        key("Ctrl+Shift+Z", self.edit_redo)
         for i in range(len(VIEWS)):
             key(f"Ctrl+{i + 1}", lambda i=i: self.show_view(i))
 
@@ -550,6 +589,7 @@ class MainWindow(QMainWindow):
         for dlg in list(self._fx_dialogs.values()):
             dlg.close()
         self._fx_dialogs.clear()
+        self._undo, self._redo = [], []
         self.session = s
         self.engine.set_session(s)
         self.timeline.set_session(s)
@@ -647,9 +687,20 @@ class MainWindow(QMainWindow):
             a = sub.addAction(f"Input {ch + 1}", lambda ch=ch: self._set_track_input(track, ch))
             a.setCheckable(True)
             a.setChecked(ch == track.input_channel)
+        if edit_mod.is_edited(track):
+            m.addAction("Undo all edits on this track…", lambda: self._reset_track_edits(track))
         m.addSeparator()
         m.addAction("Remove track…", lambda: self._remove_track(track))
         m.exec(pos)
+
+    def _reset_track_edits(self, track):
+        if self.engine.state == RECORDING:
+            return
+        if QMessageBox.question(self, "Undo all edits",
+                                f"Put “{track.name}” back to the recording as it was made?\n\n"
+                                "You can still press Ctrl+Z afterwards.") != QMessageBox.Yes:
+            return
+        self._apply_edit([track], edit_mod.reset, "Removed all edits")
 
     def _rename_track(self, track):
         if not self._can_edit_tracks():
@@ -678,6 +729,131 @@ class MainWindow(QMainWindow):
         self._close_fx(track)
         self.session.remove_track(track)
         self._tracks_edited()
+
+    # ------------------------------------------------------------ editing recordings
+    def _edit_targets(self, need_selection=False):
+        """The picked tracks (all when none is picked), or None if editing isn't possible now."""
+        if self.session is None or self.pages.currentIndex() != 0:
+            return None
+        if self.engine.state == RECORDING:
+            self.statusBar().showMessage("Stop recording first, then edit.", 5000)
+            return None
+        s = self.session
+        if need_selection and s.sel_end <= s.sel_start:
+            self.statusBar().showMessage("Drag across the tracks to select the part first.", 6000)
+            return None
+        tracks = [t for t in self.timeline.picked_tracks() if t.file and t.length > 0]
+        if not tracks:
+            self.statusBar().showMessage("There's no recording on the picked tracks.", 5000)
+            return None
+        return tracks
+
+    def _apply_edit(self, tracks, fn, done_msg):
+        before = edit_mod.snapshot(self.session.tracks)
+        changed = [t for t in tracks if fn(t)]
+        if not changed:
+            self.statusBar().showMessage("Nothing to change there.", 5000)
+            return False
+        self._undo.append(before)
+        del self._undo[:-100]
+        self._redo.clear()
+        self._edits_done(f"{done_msg} on {self._count(changed)}.")
+        return True
+
+    def _count(self, tracks):
+        return tracks[0].name if len(tracks) == 1 else f"{len(tracks)} tracks"
+
+    def _edits_done(self, msg):
+        self.engine.edits_changed()
+        self.timeline.invalidate_lanes()
+        self.timeline._sync_hbar()
+        self._dirty = True
+        self._save()
+        self.statusBar().showMessage(msg + "  (Ctrl+Z undoes it)", 8000)
+
+    def edit_split(self):
+        tracks = self._edit_targets()
+        if tracks:
+            pos = self.engine.position
+            self._apply_edit(tracks, lambda t: edit_mod.split(t, pos), "Split")
+
+    def edit_delete(self):
+        tracks = self._edit_targets(need_selection=True)
+        if tracks:
+            a, b = self.session.sel_start, self.session.sel_end
+            self._apply_edit(tracks, lambda t: edit_mod.delete_range(t, a, b), "Deleted the selected part")
+
+    def edit_keep(self):
+        tracks = self._edit_targets(need_selection=True)
+        if tracks:
+            a, b = self.session.sel_start, self.session.sel_end
+            self._apply_edit(tracks, lambda t: edit_mod.keep_range(t, a, b), "Kept only the selected part")
+
+    def edit_fade(self, kind):
+        tracks = self._edit_targets(need_selection=True)
+        if tracks:
+            a, b = self.session.sel_start, self.session.sel_end
+            self._apply_edit(tracks, lambda t: edit_mod.fade(t, a, b, kind),
+                             "Faded in" if kind == "in" else "Faded out")
+
+    def edit_volume(self):
+        tracks = self._edit_targets()
+        if not tracks:
+            return
+        s = self.session
+        part = s.sel_end > s.sel_start
+        where = "the selected part of " if part else "all of "
+        db, ok = QInputDialog.getDouble(
+            self, "Change volume",
+            f"Turn {where}{self._count(tracks)} up or down by (dB).\n"
+            "+6 dB is about twice as loud, -6 dB about half.", 3.0, -24.0, 24.0, 1)
+        if not ok or db == 0:
+            return
+        a, b = (s.sel_start, s.sel_end) if part else (None, None)
+        self._apply_edit(tracks, lambda t: edit_mod.change_gain(t, db, a, b), f"Volume {db:+.1f} dB")
+
+    def edit_reset(self):
+        tracks = self._edit_targets()
+        if not tracks:
+            return
+        tracks = [t for t in tracks if edit_mod.is_edited(t)]
+        if not tracks:
+            self.statusBar().showMessage("Those tracks have no edits.", 5000)
+            return
+        if QMessageBox.question(self, "Undo all edits",
+                                f"Put {self._count(tracks)} back to the recording as it was made?\n\n"
+                                "You can still press Ctrl+Z afterwards.") != QMessageBox.Yes:
+            return
+        self._apply_edit(tracks, edit_mod.reset, "Removed all edits")
+
+    def edit_undo(self):
+        if self.session is None or self.engine.state == RECORDING or not self._undo \
+                or self.pages.currentIndex() != 0:
+            return
+        self._redo.append(edit_mod.snapshot(self.session.tracks))
+        edit_mod.restore(self._undo.pop())
+        self._edits_done("Undone.")
+
+    def edit_redo(self):
+        if self.session is None or self.engine.state == RECORDING or not self._redo \
+                or self.pages.currentIndex() != 0:
+            return
+        self._undo.append(edit_mod.snapshot(self.session.tracks))
+        edit_mod.restore(self._redo.pop())
+        self._edits_done("Redone.")
+
+    def _update_edit_menu(self):
+        s = self.session
+        sel = bool(s and s.sel_end > s.sel_start)
+        for k in ("delete", "keep", "fade_in", "fade_out"):
+            self._edit_actions[k].setEnabled(sel)
+        self._edit_actions["undo"].setEnabled(bool(self._undo))
+        self._edit_actions["redo"].setEnabled(bool(self._redo))
+        picked = self.timeline.picked_tracks() if s else []
+        n = "all tracks" if s and len(picked) == len(s.tracks) else self._count(picked) if picked else "no tracks"
+        self._edit_actions["volume"].setText(f"Change volume of {'the selected part' if sel else 'the recording'}…")
+        self.edit_btn.setToolTip(f"Edits apply to {n}. Click a track's name area to pick it, "
+                                 "Ctrl+click to pick more.")
 
     # ------------------------------------------------------------ effects
     def open_effects(self, track):
@@ -788,6 +964,7 @@ class MainWindow(QMainWindow):
                 if p is not None:
                     self.timeline.peak_cache.put(s.abspath(t.file), p)
         self.engine.rec_peaks = {}
+        self._undo, self._redo = [], []        # earlier edits belong to the earlier takes
         self.timeline.invalidate_lanes()
         self.timeline._sync_hbar()
         mins = self.engine.rec_frames / s.samplerate / 60

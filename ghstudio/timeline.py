@@ -17,6 +17,7 @@ class Timeline(QWidget):
     seeked = Signal()
     effects_requested = Signal(object)        # track
     track_menu_requested = Signal(object, object)   # track, global position
+    picks_changed = Signal()
 
     def __init__(self, engine: AudioEngine, parent=None, color_for=None):
         super().__init__(parent)
@@ -29,6 +30,7 @@ class Timeline(QWidget):
         self.peak_cache.loaded.connect(lambda _p: self.invalidate_lanes())
         self.headers: list[TrackHeader] = []
         self.lanes: list[TrackLane] = []
+        self.picked: set[int] = set()          # id() of picked tracks; empty = all tracks
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -85,6 +87,7 @@ class Timeline(QWidget):
             hdr.changed.connect(self._header_changed)
             hdr.effects_requested.connect(self.effects_requested)
             hdr.menu_requested.connect(self.track_menu_requested)
+            hdr.selected.connect(self._header_clicked)
             lane = TrackLane(t, color, self.view, self)
             h.addWidget(hdr)
             h.addWidget(lane, 1)
@@ -92,6 +95,9 @@ class Timeline(QWidget):
             self.headers.append(hdr)
             self.lanes.append(lane)
         self.rows_layout.addStretch(1)
+        alive = {id(t) for t in session.tracks}
+        self.picked = {i for i in self.picked if i in alive} if keep_view else set()
+        self._show_picks()
         if keep_view:
             self._view_changed()
         else:
@@ -142,12 +148,79 @@ class Timeline(QWidget):
         self.seeked.emit()
         self.update_playhead()
 
-    def set_selection(self, a: float, b: float):
+    def set_selection(self, a: float, b: float, lanes=None):
+        """Select a time range. `lanes` is (first, last) lane index for the tracks it covers,
+        or None for all tracks."""
         if self.session is None:
             return
         self.session.sel_start, self.session.sel_end = int(max(0, a)), int(max(0, b))
+        self.select_tracks(lanes, emit=False)
         self.update_playhead()
         self.session_changed.emit()
+
+    def select_tracks(self, lanes, emit=True):
+        """Pick the tracks in lanes (first, last), or all tracks (None)."""
+        if lanes is None:
+            new = set()
+        else:
+            a, b = lanes
+            new = {id(self.lanes[i].track) for i in range(max(0, a), min(len(self.lanes) - 1, b) + 1)}
+            if len(new) == len(self.lanes):
+                new = set()
+        if new != self.picked:
+            self.picked = new
+            self._show_picks()
+            self.update_playhead()
+            if emit:
+                self.picks_changed.emit()
+
+    def _header_clicked(self, arg):
+        track, add = arg
+        tid = id(track)
+        if add:
+            new = set(self.picked) ^ {tid}
+        else:
+            new = {tid}
+        if len(new) == len(self.lanes):
+            new = set()
+        self.picked = new
+        self._show_picks()
+        self.update_playhead()
+        self.picks_changed.emit()
+
+    def _show_picks(self):
+        for h in self.headers:
+            h.set_selected(id(h.track) in self.picked)
+
+    def is_picked(self, track) -> bool:
+        return not self.picked or id(track) in self.picked
+
+    def picked_tracks(self) -> list:
+        if self.session is None:
+            return []
+        return [t for t in self.session.tracks if self.is_picked(t)]
+
+    def lane_index_at(self, global_pos):
+        """The lane under a screen position (clamped to the first/last lane)."""
+        if not self.lanes:
+            return None
+        y = self.rows.mapFromGlobal(global_pos).y()
+        for i, lane in enumerate(self.lanes):
+            row = lane.parentWidget()
+            if y < row.y() + row.height():
+                return i
+        return len(self.lanes) - 1
+
+    def double_clicked(self, lane_index, sample):
+        """Double-click on a recording: select that whole clip."""
+        if lane_index is None or self.session is None:
+            return
+        from . import edit
+        t = self.lanes[lane_index].track
+        for c in edit.clips(t):
+            if c.start <= sample < c.end:
+                self.set_selection(c.start, c.end, (lane_index, lane_index))
+                return
 
     def wheel(self, e, x):
         dy = e.angleDelta().y() or e.angleDelta().x()
