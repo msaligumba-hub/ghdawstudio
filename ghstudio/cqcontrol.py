@@ -313,7 +313,15 @@ class CQConnection:
       about 40 times a second, so the network never floods.
     * Updates from the mixer (someone moving a fader on the desk, or answers
       to get requests) call on_update(param, value) from a background thread.
+    * While connected, the values in sync_params are read again in small
+      batches, about 320 a second, a full round in about a second, so changes made on the desk show up even if
+      the desk doesn't announce them. Answers about a value this app changed in
+      the last HOLD seconds are ignored, so an old answer can't pull a fader back.
     """
+
+    HOLD = 0.6          # seconds to ignore the desk's answers after we change a value
+    SYNC_EVERY = 2      # send-loop ticks (25 ms each) between background read batches
+    BATCH = 16          # get requests per batch
 
     def __init__(self):
         self.transport: _Transport | None = None
@@ -326,6 +334,9 @@ class CQConnection:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self.connected = False
+        self._recent: dict[int, float] = {}   # param -> when we last changed it
+        self.sync_params: list[int] = []
+        self._sync_pos = 0
 
     # ---- lifecycle
     def connect_tcp(self, host: str, port: int = TCP_PORT):
@@ -375,6 +386,9 @@ class CQConnection:
                 data = tr.recv(0.2)
                 if data:
                     for param, value in parser.feed(data):
+                        t = self._recent.get(param)
+                        if t is not None and time.monotonic() - t < self.HOLD:
+                            continue        # an answer from before our own change
                         self.values[param] = value
                         if self.on_update:
                             self.on_update(param, value)
@@ -390,11 +404,28 @@ class CQConnection:
             if self.connected:
                 self.connected = False
 
+    def _sync_batch(self) -> bytes:
+        """The next few values to read again in the background (empty if none)."""
+        ps = self.sync_params
+        if not ps:
+            return b""
+        if self._sync_pos >= len(ps):
+            self._sync_pos = 0
+        part = ps[self._sync_pos:self._sync_pos + self.BATCH]
+        self._sync_pos += self.BATCH
+        return b"".join(get_bytes(p) for p in part)
+
     def _send_loop(self, tr, stop):
+        tick = 0
         while not stop.is_set():
+            tick += 1
             with self._lock:
                 pending, self._pending = self._pending, {}
                 raw, self._raw = self._raw[:1], self._raw[1:]   # one batch of raw messages per tick
+            if not raw and tick % self.SYNC_EVERY == 0:
+                batch = self._sync_batch()
+                if batch:
+                    raw = [batch]
             try:
                 for chunk in raw:
                     tr.send(chunk)
@@ -411,6 +442,7 @@ class CQConnection:
     # ---- commands
     def set(self, param: int, value: int):
         self.values[param] = value
+        self._recent[param] = time.monotonic()
         with self._lock:
             self._pending[param] = value
 

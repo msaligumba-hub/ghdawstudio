@@ -1716,7 +1716,21 @@ class MixerPage(QWidget):
         self.select_channel(self.selected)
 
     def _all_params(self):
+        """Everything shown here, plus every output's levels and mutes, so
+        switching outputs (here or on a phone) shows the desk's values at once."""
         params = {c.param for c in self.controls if c.param is not None}
+        for mix in cq.MIXES:
+            params.add(cq.master_level_param(mix))
+            mm = cq.master_mute_param(mix)
+            if mm is not None:
+                params.add(mm)
+            for src in cq.SOURCES:
+                p = cq.level_param(src, mix)
+                if p is not None:
+                    params.add(p)
+        for src in cq.SOURCES:
+            params.add(cq.mute_param(src))
+            params.add(cq.pan_param(src))
         return sorted(params)
 
     def add_setup_card(self, card):
@@ -1725,7 +1739,9 @@ class MixerPage(QWidget):
 
     def request_all(self):
         if self.conn.connected:
-            self.conn.request(self._all_params())
+            params = self._all_params()
+            self.conn.sync_params = params      # keep reading these in the background
+            self.conn.request(params)
 
     # ------------------------------------------------------------------ connection
     def _how_changed(self, i):

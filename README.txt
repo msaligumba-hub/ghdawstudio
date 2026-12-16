@@ -130,6 +130,10 @@ PHONES AND TABLETS
 - Quick mute: 3 buttons. "Edit" picks the inputs a button mutes; one press
   mutes them all, the next unmutes the ones it muted. Mutes on the CQ are
   channel mutes, so a muted input is off in every output.
+- Staying in step with the CQ: on connecting, GH Studio reads every level,
+  mute, pan and send from the desk, then keeps reading them about once a
+  second. Changes made here or on a phone reach the desk straight away; changes
+  made on the desk show here and on phones within about a second.
 - The first time, Windows asks whether GH Studio may use the network: allow it
   on private networks. If phones can't connect, set the church Wi-Fi to Private
   in Windows (Settings > Network > Wi-Fi > the network > Private).

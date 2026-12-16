@@ -316,12 +316,12 @@ let pollT = null, fails = 0, polling = false;
 async function poll(){
   clearTimeout(pollT);
   if(!token) return;
-  if(polling){ pollT = setTimeout(poll, 250); return; }
+  if(polling){ pollT = setTimeout(poll, 100); return; }
   polling = true;
   try { S = await api("state"); fails = 0; render(); $("who").textContent = "Connected to " + (S.host || "GH Studio"); }
   catch(e){ if(e.message==="auth"){ polling=false; return; } if(++fails>3) $("who").textContent = "Can't reach GH Studio…"; }
   polling = false;
-  pollT = setTimeout(poll, document.hidden ? 2000 : 200);
+  pollT = setTimeout(poll, document.hidden ? 2000 : 100);
 }
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && token) poll(); });
 
@@ -410,10 +410,10 @@ function strip(box, id, c, db, badge, target, master, hide){
   const nm = el.querySelector(".nm"), nh = esc(c.name) + (c.sub ? `<small>${esc(c.sub)}</small>` : "");
   if(nm._h !== nh){ nm.innerHTML = nh; nm._h = nh; }
   const rng = el.querySelector("input"), ls = lastSend[id], key = (target.mix||mix);
-  if(!dragging[id] && !(ls && Date.now()-ls.t < 900 && ls.mix===key)){ const p=dbToPos(db); rng.value=p; look(el,p); }
+  if(!dragging[id] && !(ls && Date.now()-ls.t < 600 && ls.mix===key)){ const p=dbToPos(db); rng.value=p; look(el,p); }
   const mb = el.querySelector(".mute"), canMute = c.has_mute !== false;
   mb.classList.toggle("none", !canMute);
-  if(canMute && !(lastSend["m"+id] && Date.now()-lastSend["m"+id] < 900)){
+  if(canMute && !(lastSend["m"+id] && Date.now()-lastSend["m"+id] < 600)){
     el.classList.toggle("muted", !!c.mute); mb.classList.toggle("on", !!c.mute); mb.textContent = c.mute ? "MUTED" : "MUTE"; }
   const mt = el.querySelector(".meter"); mt.classList.toggle("hidden", c.level===null || c.level===undefined);
   mt.firstChild.style.width = meterW(c.level)+"%"; mt.style.setProperty("--w", mt.clientWidth+"px");
@@ -422,7 +422,7 @@ function strip(box, id, c, db, badge, target, master, hide){
 function look(el, pos){ el.querySelector("input").style.setProperty("--p", (pos/10)+"%"); el.querySelector(".ro").textContent = fmtDb(posToDb(pos)); }
 function sendFader(id, t, pos, final){
   const now = Date.now(), l = lastSend[id];
-  if(!final && l && now-l.t < 80) return;
+  if(!final && l && now-l.t < 40) return;
   lastSend[id] = {t:now, mix:t.mix}; const d = posToDb(pos);
   cmd({action:"fader", ch:t.ch, mix:t.mix, db: d===null ? null : Math.round(d*10)/10});
 }

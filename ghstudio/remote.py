@@ -546,7 +546,7 @@ class RemoteServer(QObject):
 
     def _request_mixer(self):
         if self.app.live.conn.connected:
-            self.app.live.conn.request(self._remote_params())
+            self.app.live.request_all()      # covers every output, and keeps them in sync
 
     # -------------------------------------------------------------- state the phones read
     def feed_levels(self, ins, trs):

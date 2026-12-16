@@ -1028,7 +1028,7 @@ class MainWindow(QMainWindow):
         self.timeline.update_meters(ins, trs)
         self.remote.feed_levels(ins, trs)
         self._remote_ticks = getattr(self, "_remote_ticks", 0) + 1
-        if self._remote_ticks % 3 == 0 and self.remote.wanted():
+        if self._remote_ticks % 2 == 0 and self.remote.wanted():
             self.remote.refresh_snapshot()
         cq_audio = eng.ready and eng.device is not None and not eng.device.is_demo
         self.live.set_input_levels(ins if cq_audio else None)

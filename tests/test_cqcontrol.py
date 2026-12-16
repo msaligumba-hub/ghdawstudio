@@ -124,3 +124,23 @@ def test_soft_keys():
     assert cq.soft_key_bytes(1, True).hex(" ") == "90 30 7f"
     assert cq.soft_key_bytes(1, False).hex(" ") == "80 30 00"
     assert cq.soft_key_bytes(3, True).hex(" ") == "90 32 7f"
+
+
+def test_background_read_goes_round_all_params():
+    c = cq.CQConnection()
+    c.sync_params = list(range(40))
+    seen = []
+    for _ in range(4):
+        b = c._sync_batch()
+        seen.append(b.count(b"\xb0\x60\x7f"))
+    assert seen == [16, 16, 8, 16]      # wraps round to the start
+
+
+def test_no_background_read_without_params():
+    assert cq.CQConnection()._sync_batch() == b""
+
+
+def test_set_remembers_when_it_changed():
+    c = cq.CQConnection()
+    c.set(123, 456)
+    assert c.values[123] == 456 and 123 in c._recent
