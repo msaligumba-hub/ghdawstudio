@@ -1465,6 +1465,7 @@ class MixerPage(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 4, 0)
         lay.setSpacing(10)
+        self._config_lay = lay
 
         card = _card()
         cl = QVBoxLayout(card)
@@ -1717,6 +1718,10 @@ class MixerPage(QWidget):
     def _all_params(self):
         params = {c.param for c in self.controls if c.param is not None}
         return sorted(params)
+
+    def add_setup_card(self, card):
+        """Put another card on the Setup page, under "Connect to the CQ-18T"."""
+        self._config_lay.insertWidget(1, card)
 
     def request_all(self):
         if self.conn.connected:

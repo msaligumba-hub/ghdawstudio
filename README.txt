@@ -118,6 +118,24 @@ IN GH STUDIO
 - Recordings are saved in Documents\GH Studio\<session name>\Audio as WAV files,
   one per track. Recording again on a track keeps the earlier take on disk.
 
+PHONES AND TABLETS
+- Setup > Phones and tablets: tick the box. GH Studio shows an address (like
+  http://192.168.1.20:8080) and a 6-digit PIN. Open the address in the browser
+  of any phone, tablet or PC on the same Wi-Fi and type the PIN.
+- The phone page has record, play, stop and the time, every input fader
+  (1-16, ST, USB, BT, FX returns) with mutes, every output fader (Main LR,
+  Out 1-6, FX 1-4), and the level of each track.
+- Sends to: pick an output (FOH, a monitor, Zoom...) and the input faders
+  control what each input sends to it. "Names" lets you name the outputs.
+- Quick mute: 3 buttons. "Edit" picks the inputs a button mutes; one press
+  mutes them all, the next unmutes the ones it muted. Mutes on the CQ are
+  channel mutes, so a muted input is off in every output.
+- The first time, Windows asks whether GH Studio may use the network: allow it
+  on private networks. If phones can't connect, set the church Wi-Fi to Private
+  in Windows (Settings > Network > Wi-Fi > the network > Private).
+- It works only on the local network. Anyone with the PIN can change the live
+  sound; "New PIN" signs every phone out. Untick the box to turn it off.
+
 THE .EXE AND NEW VERSIONS
 GitHub builds "GH Studio.exe" for every change (Actions tab, GH-Studio-Windows
 artifact). To publish a new version for the church PCs: raise __version__ in

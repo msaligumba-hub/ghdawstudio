@@ -23,6 +23,7 @@ from .session import Session, SESSION_FILE
 from .timeline import Timeline
 from .mixer import MixerPage
 from .scarlett import ScarlettPage
+from .remote import RemoteServer, RemotePanel
 from . import updater
 from . import shortcuts
 from . import theme
@@ -84,6 +85,9 @@ class MainWindow(QMainWindow):
         self.scarlett.audio_settings_requested.connect(self.open_settings)
         self.pages.addWidget(self.scarlett)
         QTimer.singleShot(300, self.scarlett.auto_connect)
+        self.remote = RemoteServer(self)
+        self.live.add_setup_card(RemotePanel(self.remote))
+        self.live.connection_changed.connect(self._remote_mixer_connected)
         cl.addWidget(self.pages, 1)
         self.setCentralWidget(central)
         self._build_shortcuts()
@@ -264,6 +268,11 @@ class MainWindow(QMainWindow):
             self.b_rec.setStyleSheet(f"QToolButton {{ background:{theme.SURFACE_2}; border:1px solid {theme.BORDER_2};"
                                      " border-radius:22px; padding:0; } QToolButton:hover { background:#2a1d20;"
                                      " border-color:#7a3530; }")
+
+    def _remote_mixer_connected(self, ok, _text):
+        """Phones show every output's faders, so read them from the CQ once it's connected."""
+        if ok and self.remote.running:
+            self.remote.handle({"action": "refresh"})
 
     def _connection_changed(self, ok, text):
         self._conn = (ok, text)
@@ -1017,6 +1026,10 @@ class MainWindow(QMainWindow):
             self._last_state = state
         ins, trs, outs = eng.read_meters()
         self.timeline.update_meters(ins, trs)
+        self.remote.feed_levels(ins, trs)
+        self._remote_ticks = getattr(self, "_remote_ticks", 0) + 1
+        if self._remote_ticks % 3 == 0 and self.remote.wanted():
+            self.remote.refresh_snapshot()
         cq_audio = eng.ready and eng.device is not None and not eng.device.is_demo
         self.live.set_input_levels(ins if cq_audio else None)
         if self.pages.currentWidget() is self.scarlett:
@@ -1177,6 +1190,7 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.stop()
+        self.remote.stop()
         self.engine.close_stream()
         self.live.shutdown()
         self.scarlett.shutdown()
