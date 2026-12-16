@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QObject, Signal
-from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor, QDesktopServices, QShortcut
+from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor, QDesktopServices, QShortcut, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QToolBar, QLabel, QFileDialog, QInputDialog,
                                QMessageBox, QWidget, QSizePolicy, QToolButton, QSlider, QHBoxLayout,
                                QTabWidget)
@@ -22,6 +22,7 @@ from .session import Session, SESSION_FILE
 from .timeline import Timeline
 from .mixer import MixerPage
 from . import updater
+from . import shortcuts
 from .widgets import fmt_time, Meter
 
 APP_NAME = "GH Studio"
@@ -72,6 +73,7 @@ class MainWindow(QMainWindow):
         self._upd.done.connect(self._update_checked)
         QTimer.singleShot(0, self._startup)
         QTimer.singleShot(4000, lambda: self.check_updates(manual=False))
+        QTimer.singleShot(1500, self._first_run_shortcuts)
 
     # ------------------------------------------------------------ UI
     def _build_toolbar(self):
@@ -146,6 +148,8 @@ class MainWindow(QMainWindow):
         act("Settings…", "Choose the mixer, sample rate and outputs", self.open_settings)
         act("Folder", "Open this session's folder", self.open_folder)
         self.a_update = act("Updates", "Check for a newer GH Studio", lambda: self.check_updates(manual=True))
+        if shortcuts.available():
+            act("Shortcuts", "Put GH Studio on the Desktop and in the Start menu", self.make_shortcuts)
 
     def _build_status(self):
         self.status_device = QLabel()
@@ -460,6 +464,27 @@ class MainWindow(QMainWindow):
             a.setEnabled(not rec)
 
     # ------------------------------------------------------------ updates
+    # ------------------------------------------------------------ shortcuts
+    def _first_run_shortcuts(self):
+        """The first time the Windows app runs, add it to the Desktop and Start menu."""
+        if not shortcuts.available() or self.qs.value("shortcuts_made", "") == "yes":
+            return
+        self.qs.setValue("shortcuts_made", "yes")      # once only, even if it fails
+        try:
+            made = shortcuts.make()
+        except Exception:
+            return
+        if made:
+            self.statusBar().showMessage("Added GH Studio to your Desktop and Start menu.", 8000)
+
+    def make_shortcuts(self):
+        try:
+            shortcuts.make()
+        except Exception as e:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't make the shortcuts: {e}")
+            return
+        QMessageBox.information(self, APP_NAME, "GH Studio is on your Desktop and in the Start menu.")
+
     def check_updates(self, manual=False):
         if not manual:
             last = self.qs.value("update_checked", "")
@@ -582,9 +607,18 @@ def apply_dark_theme(app: QApplication):
 
 
 def main():
+    if sys.platform == "win32":
+        try:   # show GH Studio's own icon on the taskbar, not Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GreaterHeights.GHStudio")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Greater Heights")
+    icon = shortcuts.icon_path()
+    if icon:
+        app.setWindowIcon(QIcon(icon))
     apply_dark_theme(app)
     w = MainWindow()
     w.show()

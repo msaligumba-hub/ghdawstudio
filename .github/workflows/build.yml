@@ -32,7 +32,18 @@ jobs:
         run: |
           $v = (Select-String -Path ghstudio/__init__.py -Pattern '__version__ = "(.*)"').Matches[0].Groups[1].Value
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match __version__ $v in ghstudio/__init__.py" }
-      - run: python -m PyInstaller --noconfirm --windowed --name "GH Studio" --collect-all _sounddevice_data --collect-all _soundfile_data --collect-all rtmidi main.py
+      - run: python -m PyInstaller --noconfirm --windowed --name "GH Studio" --icon ghstudio/assets/icon.ico --add-data "ghstudio/assets;ghstudio/assets" --collect-all _sounddevice_data --collect-all _soundfile_data --collect-all rtmidi main.py
+      - name: Check the shortcut script works on Windows
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist/GH Studio/GH Studio.exe").Path
+          python -c "import sys; from ghstudio import shortcuts; open('mk.ps1','w',encoding='utf-8-sig').write(shortcuts.script(sys.argv[1]))" "$exe"
+          powershell -NoProfile -ExecutionPolicy Bypass -File mk.ps1
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'GH Studio.lnk'
+          if (-not (Test-Path $lnk)) { throw "No Desktop shortcut was made" }
+          $t = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+          if ($t -ne $exe) { throw "Shortcut points to $t" }
+          Write-Output "Shortcut OK: $t"
       - run: Compress-Archive -Path "dist/GH Studio" -DestinationPath "GH-Studio-Windows.zip"
       - uses: actions/upload-artifact@v4
         with:

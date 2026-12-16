@@ -25,6 +25,10 @@ WHAT IT DOES
   these on the CQ: gain, 48V, polarity, input source, HPF, gate, PEQ,
   compressor, effect type and settings, AMM, Bluetooth, USB/SD settings,
   names, meters.
+- Icon and shortcuts: the first time GH Studio.exe runs it puts "GH Studio",
+  with its fader icon, on the Desktop and in the Start menu. If you delete them,
+  the "Shortcuts" button puts them back. Keep the GH Studio folder where it is
+  once the shortcuts are made (they point into it).
 - Updates: GH Studio checks GitHub once a day for a newer version and offers
   to install it (the "Updates" button checks straight away). Keep the GH Studio
   folder somewhere you can write to, such as Documents, so updates can install.
