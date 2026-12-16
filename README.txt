@@ -14,8 +14,10 @@ WHAT IT DOES
   and FX 1-4), FX (send and return levels, mutes), CONFIG (setup help). The
   "Sends To" column switches the faders to a monitor mix or FX send. Moving a
   fader on the desk moves it on screen too.
-  The FADER page shows every fader side by side (inputs, ST/USB/BT, FX returns,
-  outputs, DCAs) and scrolls sideways; "Narrow faders" fits more on screen.
+  The FADER page shows faders in two rows of 8 that fit the window with no
+  scrolling: inputs 1-8 on top, 9-16 below. The buttons above them switch to
+  ST / USB / BT + FX returns, Outputs (Main LR, Out 1-6, FX sends) and DCAs
+  (with mute groups), laid out the same way.
   Right-click a fader's name, or press its pencil, to give it your own name and
   colour (e.g. red for mics, green for keys). They're saved on this laptop; the
   CQ's own channel names and colours can't be changed remotely. Drag a fader to

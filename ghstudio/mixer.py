@@ -2,7 +2,7 @@
 
 The layout follows the CQ app's pages (Home, Fader, Channel, FX, Config, with a
 "Sends To" column on the right) in GH Studio's own design. The Fader page shows
-every fader side by side; each can have your own name and colour, kept on this
+faders in two rows of 8 (inputs 1-8 over 9-16) with no scrolling; each can have your own name and colour, kept on this
 laptop (the CQ's own channel names and colours can't be set remotely). Only what
 Allen & Heath's CQ MIDI Protocol V1.2 exposes is wired up; everything else is
 shown as "set on the mixer" so nobody is misled.
@@ -240,8 +240,8 @@ class Fader(QWidget):
         self.color = QColor(color)
         self.narrow = False
         self._drag = None
-        self.setMinimumHeight(220)
-        self.setMinimumWidth(56)
+        self.setMinimumHeight(90)
+        self.setMinimumWidth(50)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setFocusPolicy(Qt.WheelFocus)
         self.setCursor(Qt.SizeVerCursor)
@@ -267,10 +267,14 @@ class Fader(QWidget):
         self.update()
 
     # -- geometry
+    def _small(self):
+        return self.narrow or self.width() < 96 or self.height() < 230
+
     def _metrics(self):
-        r = 11 if self.narrow else 13           # handle radius
+        small = self._small()
+        r = 10 if small else 13           # handle radius
         top, bottom = r + 4, r + 4
-        scale_w = 24 if self.narrow else 34
+        scale_w = 24 if small else 34
         track_x = scale_w + 8 + r
         return r, top, bottom, scale_w, track_x
 
@@ -323,10 +327,11 @@ class Fader(QWidget):
         enabled = self.isEnabled()
         col = QColor(self.color) if enabled else QColor("#5b636e")
         f = p.font()
-        f.setPointSizeF(7.5 if self.narrow else 8.5)
+        small = self._small()
+        f.setPointSizeF(7.5 if small else 8.5)
         p.setFont(f)
         # scale
-        for mark in (SCALE_MARKS_NARROW if self.narrow else SCALE_MARKS):
+        for mark in (SCALE_MARKS_NARROW if small else SCALE_MARKS):
             y = self._y(db_to_pos(mark))
             p.setPen(QColor("#c9d1d9") if enabled else QColor("#6b737d"))
             text = "-∞" if mark is None else str(mark)
@@ -377,7 +382,7 @@ class StripLevel(QWidget, Control):
 
     def set_color(self, color):
         self.fader.set_color(color)
-        self.db.setStyleSheet(f"color:{color}; font-size:15px; font-weight:bold; font-family:Consolas, monospace;")
+        self.db.setStyleSheet(f"color:{color}; font-size:13px; font-weight:bold; font-family:Consolas, monospace;")
 
     def _moved(self, pos):
         db = pos_to_db(pos)
@@ -416,8 +421,8 @@ class Strip(QFrame):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menu(self.mapToGlobal(pos)))
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 4, 6, 6)
-        lay.setSpacing(3)
+        lay.setContentsMargins(5, 3, 5, 5)
+        lay.setSpacing(2)
         self.band = QFrame()
         self.band.setFixedHeight(4)
         lay.addWidget(self.band)
@@ -450,12 +455,12 @@ class Strip(QFrame):
         lay.addWidget(self.level, 1)
         self.mute = ToggleControl(page, "MUTE", on_text="MUTED") if mute else None
         if self.mute:
-            self.mute.setMinimumHeight(34)
+ 
+            self.mute.setMinimumHeight(28)
             lay.addWidget(self.mute)
         else:
-            lay.addSpacing(34)          # keep faders level with the strips that have a mute
-        self.set_narrow(False)
-        self.refresh()
+            lay.addSpacing(28)          # keep faders level with the strips that have a mute
+        self.set_narrow(True)
 
     def controls(self):
         return [c for c in (self.pan, self.level, self.mute) if c is not None]
@@ -467,9 +472,10 @@ class Strip(QFrame):
         return display_name(self.custom_name, self.track_name, self.default_label)
 
     def set_narrow(self, on):
+        """Strips share the width of the page; `on` only shrinks the name a little."""
         self.narrow = on
-        self.setFixedWidth(84 if on else 118)
-        self.level.fader.set_narrow(on)
+        self.setMinimumWidth(72)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.refresh()
 
     def _fit_name(self):
@@ -554,7 +560,7 @@ class Strip(QFrame):
 
 # ======================================================================= the page
 SOURCE_BY_KEY = {s.key: s for s in cq.SOURCES}
-STRIP_GROUPS = ["Inputs 1-16", "ST / USB / BT", "FX returns", "Outputs", "DCAs"]
+FADER_PAGES = ["Inputs 1-16", "ST / USB / BT + FX returns", "Outputs", "DCAs"]
 OUT_MIXES = [f"Out {k}" for k in range(1, 7)]
 FX_MIXES = [f"FX {k}" for k in range(1, 5)]
 
@@ -723,7 +729,8 @@ class MixerPage(QWidget):
 
     # ---- FADER
     def _build_fader(self):
-        """Every fader side by side in one row that scrolls sideways, grouped like the desk."""
+        """Faders in two rows of 8 that fit the window without scrolling. Inputs 1-8 sit
+        on top and 9-16 below; the other faders are on their own pages of the same layout."""
         w = QWidget()
         outer = QVBoxLayout(w)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -731,107 +738,108 @@ class MixerPage(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(4)
-        top.addWidget(QLabel("Go to"))
-        self.jump_buttons = {}
-        for name in STRIP_GROUPS:
+        self.fader_pages = QStackedWidget()
+        self.fader_page_group = QButtonGroup(self)
+        self.fader_page_group.setExclusive(True)
+        for i, name in enumerate(FADER_PAGES):
             b = QPushButton(name)
+            b.setCheckable(True)
+            b.setMinimumHeight(30)
             b.setStyleSheet(_btn_style())
-            b.clicked.connect(lambda _=False, n=name: self._jump_to(n))
+            self.fader_page_group.addButton(b, i)
             top.addWidget(b)
-            self.jump_buttons[name] = b
-        top.addSpacing(12)
-        self.narrow_btn = QPushButton("Narrow faders")
-        self.narrow_btn.setCheckable(True)
-        self.narrow_btn.setToolTip("Fit more faders on the screen")
-        self.narrow_btn.setStyleSheet(_btn_style())
-        self.narrow_btn.toggled.connect(self._set_narrow)
-        top.addWidget(self.narrow_btn)
+        self.fader_page_group.idClicked.connect(self._show_fader_page)
         tip = QLabel("Right-click a fader's name (or press ✎) to rename or colour it.")
-        tip.setStyleSheet("color:#9aa0a6;")
+        tip.setStyleSheet("color:#9aa0a6; padding-left:8px;")
         top.addWidget(tip, 1)
         outer.addLayout(top)
+        outer.addWidget(self.fader_pages, 1)
 
-        self.strip_area = QWidget()
-        sl = QHBoxLayout(self.strip_area)
-        sl.setContentsMargins(4, 0, 4, 4)
-        sl.setSpacing(6)
         self.strips: dict[str, Strip] = {}
         self.all_strips: list[Strip] = []
-        self.group_boxes: dict[str, QWidget] = {}
 
-        def group(name):
-            box = QWidget()
-            gl = QVBoxLayout(box)
-            gl.setContentsMargins(0, 0, 0, 0)
-            gl.setSpacing(3)
-            lab = QLabel(name)
-            lab.setStyleSheet("color:#9fb4c8; font-weight:bold; padding-left:4px;")
-            gl.addWidget(lab)
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            gl.addLayout(row, 1)
-            sl.addWidget(box)
-            self.group_boxes[name] = box
-            return row
+        def page():
+            pw = QWidget()
+            grid = QGridLayout(pw)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(5)
+            for c in range(8):
+                grid.setColumnStretch(c, 1)
+                grid.setColumnMinimumWidth(c, 72)
+            grid.setRowStretch(0, 1)
+            grid.setRowStretch(1, 1)
+            self.fader_pages.addWidget(pw)
+            return grid
 
-        def add(row, st):
-            row.addWidget(st)
+        def add(grid, st, row, col):
+            grid.addWidget(st, row, col)
             self.all_strips.append(st)
             self._register(*st.controls())
 
-        groups = {"ip": group("Inputs 1-16"), "st": group("ST / USB / BT"), "fx": group("FX returns")}
-        for s in cq.SOURCES:
+        # 1: Inputs 1-8 on top, 9-16 below
+        grid = page()
+        for s in cq.SOURCES[:16]:
             st = Strip(self, s.key, s.label, source=s)
-            kind = "ip" if s.key.startswith("ip") else ("fx" if s.key.startswith("fx") else "st")
-            add(groups[kind], st)
+            i = int(s.key[2:]) - 1
+            add(grid, st, i // 8, i % 8)
             self.strips[s.key] = st
-        row = group("Outputs")
+        # 2: ST 1, ST 2, USB, BT on top, FX returns below
+        grid = page()
+        for i, s in enumerate(cq.SOURCES[16:20]):
+            st = Strip(self, s.key, s.label, source=s)
+            add(grid, st, 0, i)
+            self.strips[s.key] = st
+        for i, s in enumerate(cq.SOURCES[20:24]):
+            st = Strip(self, s.key, s.label, source=s)
+            add(grid, st, 1, i)
+            self.strips[s.key] = st
+        # 3: Main LR and Out 1-6 on top, FX sends 1-4 below
+        grid = page()
         self.master_strips: dict[str, Strip] = {}
-        for mix in ["Main LR"] + OUT_MIXES + FX_MIXES:
+        for i, mix in enumerate(["Main LR"] + OUT_MIXES + FX_MIXES):
             key = "m-" + mix.lower().replace(" ", "")
             st = Strip(self, key, mix, with_pan=False, mute=cq.master_mute_param(mix) is not None)
             st.level.param = cq.master_level_param(mix)
             if st.mute:
                 st.mute.param = cq.master_mute_param(mix)
-            add(row, st)
+            add(grid, st, 0 if i < 7 else 1, i if i < 7 else i - 7)
             self.master_strips[mix] = st
-        row = group("DCAs")
+        # 4: DCAs on top, mute groups below
+        grid = page()
         self.dca_strips = []
         for n in range(1, 5):
             st = Strip(self, f"dca{n}", f"DCA {n}", with_pan=False)
             st.level.param = cq.dca_level_param(n)
             st.mute.param = cq.dca_mute_param(n)
-            add(row, st)
+            add(grid, st, 0, n - 1)
             self.dca_strips.append(st)
         self.mg_box = QWidget()
         mg = QVBoxLayout(self.mg_box)
         mg.setContentsMargins(0, 0, 0, 0)
         mg.addWidget(_section("Mute groups"))
+        mgrow = QHBoxLayout()
         self.mute_groups = []
         for n in range(1, 5):
             b = ToggleControl(self, f"MGrp {n}", cq.mute_group_param(n))
-            b.setMinimumHeight(48)
-            mg.addWidget(b)
+            b.setMinimumHeight(56)
+            mgrow.addWidget(b)
             self.mute_groups.append(b)
             self._register(b)
+        mg.addLayout(mgrow)
         note = QLabel("Which channels each DCA and mute group holds is set on the mixer "
                       "(CONFIG > CONTROL & NETWORK).")
         note.setWordWrap(True)
         note.setStyleSheet("color:#9aa0a6;")
         mg.addWidget(note)
         mg.addStretch(1)
-        self.mg_box.setFixedWidth(170)
-        row.addWidget(self.mg_box)
-        sl.addStretch(1)
+        grid.addWidget(self.mg_box, 1, 0, 1, 4)
 
-        self.strip_scroll = QScrollArea()
-        self.strip_scroll.setWidget(self.strip_area)
-        self.strip_scroll.setWidgetResizable(True)
-        self.strip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        self.strip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.strip_scroll.setFrameShape(QFrame.NoFrame)
-        outer.addWidget(self.strip_scroll, 1)
-        self._set_narrow(self.qs.value("narrow_faders", "false") in (True, "true"), save=False)
+        last = self.qs.value("fader_page", 0)
+        try:
+            last = int(last)
+        except (TypeError, ValueError):
+            last = 0
+        self._show_fader_page(last if 0 <= last < len(FADER_PAGES) else 0, save=False)
         return w
 
     # ---- CHANNEL (the CQ app's PROCESSING page, limited to what the protocol reaches)
@@ -1045,18 +1053,14 @@ class MixerPage(QWidget):
     def _show_page(self, i):
         self.stack.setCurrentIndex(i)
 
-    def _jump_to(self, name):
-        box = self.group_boxes[name]
-        self.strip_scroll.horizontalScrollBar().setValue(box.x())
-
-    def _set_narrow(self, on, save=True):
-        if self.narrow_btn.isChecked() != on:
-            self.narrow_btn.setChecked(on)
-            return          # toggled() calls back in
-        for st in self.all_strips:
-            st.set_narrow(on)
+    def _show_fader_page(self, i, save=True):
+        self.fader_pages.setCurrentIndex(i)
+        self.fader_page_group.button(i).setChecked(True)
         if save:
-            self.qs.setValue("narrow_faders", on)
+            self.qs.setValue("fader_page", i)
+
+    def _jump_to(self, name):
+        self._show_fader_page(FADER_PAGES.index(name))
 
     def color_strips(self, keys, color):
         for k in keys:
