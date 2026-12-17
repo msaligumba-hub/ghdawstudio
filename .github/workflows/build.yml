@@ -1,10 +1,11 @@
 name: Build Windows app
 # Every push to main builds GH Studio and keeps the zip as a download on the
-# Actions page (for testing). Pushing a version tag such as v0.2.0, or
-# publishing a release on GitHub's Releases page with a new tag like v0.2.0,
-# builds the app and attaches GH-Studio-Windows.zip to that release. The app's
-# "Updates" check picks it up and offers to install it on every PC running
-# GH Studio.
+# Actions page (for testing). When a push to main raises __version__ in
+# ghstudio/__init__.py to a version with no release yet, it also publishes
+# that release (the tag is made for you) with GH-Studio-Windows.zip attached.
+# No tag or manual release is needed. A tag push or a release published by
+# hand still works too. The app's "Updates" check picks the release up and
+# offers to install it on every PC running GH Studio.
 on:
   push:
     branches: [main]
@@ -62,3 +63,14 @@ jobs:
             gh release create "${{ github.ref_name }}" GH-Studio-Windows.zip --title "GH Studio ${{ github.ref_name }}" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { throw "Couldn't attach the zip to the release" }
+      - name: Publish a release when the app version has no release yet
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path ghstudio/__init__.py -Pattern '__version__ = "(.*)"').Matches[0].Groups[1].Value
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { "Release v$v already exists; nothing to publish. Raise __version__ to publish a new one."; exit 0 }
+          gh release create "v$v" GH-Studio-Windows.zip --title "GH Studio v$v" --generate-notes --target $env:GITHUB_SHA --latest
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't publish release v$v" }
