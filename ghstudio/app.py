@@ -1032,6 +1032,7 @@ class MainWindow(QMainWindow):
             self.remote.refresh_snapshot()
         cq_audio = eng.ready and eng.device is not None and not eng.device.is_demo
         self.live.set_input_levels(ins if cq_audio else None)
+        self.live.set_output_levels(ins if cq_audio else None)
         if self.pages.currentWidget() is self.scarlett:
             fr_audio = cq_audio and any(k in eng.device.name.lower() for k in ("focusrite", "scarlett", "2i2"))
             self.scarlett.set_input_levels(ins if fr_audio else None)

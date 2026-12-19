@@ -329,7 +329,7 @@ class StripMeter(QWidget):
         self.hold = 0.0
         self.hold_count = 0
         self.active = False
-        self.setToolTip("Input level arriving over USB (before this fader).\n"
+        self.setToolTip("Level arriving over USB from the CQ.\n"
                         "Plug the CQ into this laptop by USB to see it move.")
 
     def set_level(self, peak):
@@ -701,7 +701,7 @@ class Strip(QFrame):
         self.pan = PanKnob(page, self.color()) if with_pan else None
         if self.pan:
             body.addWidget(self.pan)
-        self.level = StripLevel(page, self.color(), meter=key.startswith("ip"))
+        self.level = StripLevel(page, self.color(), meter=key.startswith(("ip", "m-")))
         body.addWidget(self.level, 1)
         btns = QHBoxLayout()
         btns.setSpacing(5)
@@ -1439,6 +1439,7 @@ class MixerPage(QWidget):
         self._refresh_fx_names()
 
     def _refresh_fx_names(self):
+        self._refresh_mix_names()
         if not hasattr(self, "fx_unit_buttons"):
             return
         k = self.fx_pages.currentIndex() + 1
@@ -1620,6 +1621,29 @@ class MixerPage(QWidget):
         for i in range(16):
             m = self.strips[f"ip{i + 1}"].level.meter
             m.set_level(None if peaks is None or i >= len(peaks) else float(peaks[i]))
+
+    # USB channels 17-24 at the CQ's default Channel Assignment (see the USB/SD help text)
+    OUT_USB = {"Main LR": (22, 23), "Out 3": (18,), "Out 4": (19,), "Out 5": (20,), "Out 6": (21,)}
+
+    def set_output_levels(self, peaks):
+        """Output meters, from the USB channels the CQ sends its outputs on; Out 1/2 and FX sends have none."""
+        for mix, st in self.master_strips.items():
+            m = st.level.meter
+            chans = self.OUT_USB.get(mix)
+            if m is None or not chans:
+                continue
+            if peaks is None or max(chans) >= len(peaks):
+                m.set_level(None)
+            else:
+                m.set_level(max(float(peaks[c]) for c in chans))
+
+    def _refresh_mix_names(self):
+        """The Sends To list shows the names you gave the outputs."""
+        for mix, b in getattr(self, "mix_buttons", {}).items():
+            st = self.master_strips.get(mix)
+            name = st.label() if st else mix
+            b.setText(mix if name == mix else name)
+            b.setToolTip(mix if name == mix else f"{mix}  ·  {name}")
 
     def track_color(self, channel):
         """The colour you gave the fader of this USB channel (0-15 are inputs 1-16), or None."""
