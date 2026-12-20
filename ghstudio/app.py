@@ -376,6 +376,12 @@ class MainWindow(QMainWindow):
         em.aboutToShow.connect(self._update_edit_menu)
         self.edit_btn.setMenu(em)
         h.addWidget(self.edit_btn)
+        self.names_btn = QPushButton(" Use mixer names")
+        self.names_btn.setFixedHeight(28)
+        self.names_btn.setToolTip("Name these tracks after the faders you named on the Mixer tab. "
+                                  "Renaming a track later does not change the mixer.")
+        self.names_btn.clicked.connect(self.use_mixer_names)
+        h.addWidget(self.names_btn)
         h.addStretch(1)
         hint = QLabel("Click a track to pick it · drag across tracks to select a part · S splits, Delete cuts")
         hint.setObjectName("hint")
@@ -625,6 +631,24 @@ class MainWindow(QMainWindow):
     def _mixer_name(self, ch):
         st = self.live.strips.get(f"ip{ch + 1}") if ch < 16 else None
         return st.custom_name.strip() if st is not None and st.custom_name else None
+
+    def use_mixer_names(self):
+        """Copy the Mixer tab's fader names onto the tracks. One way: the mixer is never changed."""
+        if not self._can_edit_tracks():
+            return
+        todo = [(t, self._mixer_name(t.input_channel)) for t in self.session.tracks]
+        todo = [(t, n[:40]) for t, n in todo if n and n[:40] != t.name]
+        if not todo:
+            QMessageBox.information(self, APP_NAME, "The tracks already match the names on the Mixer tab "
+                                    "(or no fader there has a name yet).")
+            return
+        lines = "\n".join(f"{t.name}  →  {n}" for t, n in todo[:12]) + ("\n…" if len(todo) > 12 else "")
+        if QMessageBox.question(self, APP_NAME, f"Name {len(todo)} track(s) after the mixer?\n\n{lines}\n\n"
+                                "Only the tracks change. The mixer's names stay as they are.") != QMessageBox.Yes:
+            return
+        for t, n in todo:
+            t.name = n
+        self._tracks_edited()
 
     def _can_edit_tracks(self) -> bool:
         if self.session is None:
