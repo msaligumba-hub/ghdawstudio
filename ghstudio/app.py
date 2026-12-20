@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.scarlett.audio_settings_requested.connect(self.open_settings)
         self.pages.addWidget(self.scarlett)
         QTimer.singleShot(300, self.scarlett.auto_connect)
+        QTimer.singleShot(800, self.live.auto_connect)
         self.remote = RemoteServer(self)
         self.live.add_setup_card(RemotePanel(self.remote))
         self.live.connection_changed.connect(self._remote_mixer_connected)

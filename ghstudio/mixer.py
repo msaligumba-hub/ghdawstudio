@@ -701,7 +701,7 @@ class Strip(QFrame):
         self.pan = PanKnob(page, self.color()) if with_pan else None
         if self.pan:
             body.addWidget(self.pan)
-        self.level = StripLevel(page, self.color(), meter=key.startswith(("ip", "m-")))
+        self.level = StripLevel(page, self.color(), meter=not key.startswith("dca"))
         body.addWidget(self.level, 1)
         btns = QHBoxLayout()
         btns.setSpacing(5)
@@ -1627,6 +1627,10 @@ class MixerPage(QWidget):
 
     def set_output_levels(self, peaks):
         """Output meters, from the USB channels the CQ sends its outputs on; Out 1/2 and FX sends have none."""
+        for key, chans in (("st1", (16, 17)),):    # ST IN, USB 17/18 by default
+            m = self.strips[key].level.meter
+            m.set_level(None if peaks is None or max(chans) >= len(peaks)
+                        else max(float(peaks[c]) for c in chans))
         for mix, st in self.master_strips.items():
             m = st.level.meter
             chans = self.OUT_USB.get(mix)
@@ -1794,14 +1798,32 @@ class MixerPage(QWidget):
                                         "CONFIG > CONTROL & NETWORK > Network.")
                 return
             self.qs.setValue("cq_ip", ip)
+            self.qs.setValue("cq_how", 0)
             self.status.setText(f"Connecting to {ip}…")
             self.conn.connect_tcp(ip)
         else:
             port = self.midi_port.currentText()
             if not port or port.startswith("No MIDI"):
                 return
+            self.qs.setValue("cq_how", 1)
+            self.qs.setValue("cq_midi", port)
             self.status.setText(f"Connecting to {port}…")
             self.conn.connect_midi(port)
+
+    def auto_connect(self):
+        """Reconnect the way it was connected last time (network IP or USB MIDI port)."""
+        if self.conn.connected:
+            return
+        how = str(self.qs.value("cq_how", "0"))   # older versions only saved the IP
+        if how == "0" and self.ip.text().strip():
+            self.how.setCurrentIndex(0)
+            self._toggle_connect()
+        elif how == "1":
+            self.how.setCurrentIndex(1)     # fills the port list
+            i = self.midi_port.findText(str(self.qs.value("cq_midi", "")))
+            if i >= 0:
+                self.midi_port.setCurrentIndex(i)
+                self._toggle_connect()
 
     def _on_status(self, ok, msg):
         self.status.setText(msg)
