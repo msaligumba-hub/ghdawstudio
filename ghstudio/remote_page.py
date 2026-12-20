@@ -90,11 +90,10 @@ main { padding:16px 12px 24px; }
 .note.warn { color:var(--warn); }
 
 /* outputs picker (sends to) */
-.mixes { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; margin:0 -12px 16px; padding:0 12px 4px; }
-.mixes::-webkit-scrollbar { display:none; }
-.mx { flex:none; display:flex; align-items:center; gap:8px; height:36px; padding:0 12px; border-radius:8px;
-  background:var(--s1); border:1px solid var(--b); color:var(--t2); font-weight:500; white-space:nowrap; }
-.mx i { width:8px; height:8px; border-radius:4px; background:var(--c); }
+.mixes { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:8px; margin:0 0 16px; }
+.mx { display:flex; align-items:center; gap:8px; height:40px; padding:0 12px; min-width:0; border-radius:8px;
+  background:var(--s1); border:1px solid var(--b); color:var(--t2); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mx i { flex:none; width:8px; height:8px; border-radius:4px; background:var(--c); }
 .mx small { color:var(--f); font-weight:400; font-size:11px; }
 .mx.on { background:var(--s2); border-color:var(--acc2); color:var(--t); } .mx.on small { color:var(--m); }
 
@@ -188,6 +187,7 @@ footer button { background:var(--s1); border:1px solid var(--b2); color:var(--t2
   background:var(--s2); border:1px solid var(--b2); color:var(--t); padding:12px 16px; border-radius:12px; font-size:14px;
   max-width:92vw; opacity:0; transition:opacity .2s var(--ease); pointer-events:none; z-index:30; }
 #toast.on { opacity:1; }
+@media (max-width:480px) { .mx small { display:none; } }
 @media (max-width:370px) { .transport { grid-template-columns:repeat(4, 40px); gap:4px; } }
 @media (min-width:720px) {
   .transport { grid-template-columns:repeat(4, 64px); gap:8px; }
