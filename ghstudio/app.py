@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QFileDialog, Q
 
 from . import __version__
 from . import automix
+from . import reaper
 from . import audio_backend as ab
 from .dialogs import SettingsDialog, ExportDialog
 from .engine import AudioEngine, STOPPED, PLAYING, RECORDING
@@ -233,6 +234,7 @@ class MainWindow(QMainWindow):
         m = QMenu(menu_btn)
         m.addAction("New session…", self.new_session, QKeySequence("Ctrl+N"))
         m.addAction("Open session…", self.open_session, QKeySequence("Ctrl+O"))
+        m.addAction("Import Reaper project…", self.import_reaper)
         m.addAction("Open this session's folder", self.open_folder)
         m.addSeparator()
         m.addAction("Export mix or stems…", self.export, QKeySequence("Ctrl+E"))
@@ -590,6 +592,30 @@ class MainWindow(QMainWindow):
         if self.engine.samplerate != want:
             self._apply_audio(want)
         self._create_session(name.strip())
+
+    def import_reaper(self):
+        if self.engine.state != STOPPED:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import Reaper project", self.qs.value("reaper_dir", ""),
+                                              "Reaper project (*.rpp)")
+        if not path:
+            return
+        self.qs.setValue("reaper_dir", os.path.dirname(path))
+        root = self.settings.get("folder") or default_folder()
+        safe = os.path.splitext(os.path.basename(path))[0]
+        folder, n = os.path.join(root, safe), 2
+        while os.path.exists(os.path.join(folder, SESSION_FILE)):
+            folder, n = os.path.join(root, f"{safe} ({n})"), n + 1
+        self._save()
+        try:
+            session, notes = reaper.import_project(path, folder)
+            self.load_session(session.folder)
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not import the project:\n{exc}")
+            return
+        text = (f"Imported {len(session.tracks)} tracks. The audio stays where it is, so keep that drive "
+                "connected. Tracks are not armed for recording.")
+        QMessageBox.information(self, APP_NAME, text + ("\n\n" + "\n".join(notes[:10]) if notes else ""))
 
     def open_session(self):
         if self.engine.state != STOPPED:

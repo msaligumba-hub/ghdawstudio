@@ -37,7 +37,7 @@ def guess_role(name: str) -> str:
         return "Mute"                     # the stereo bus: mixing it in would double everything
     if n.startswith("stereo ") and n.endswith((" l", " r")):
         return "Keys"
-    for role, words in (("Mute", ("talkback",)),
+    for role, words in (("Mute", ("talkback", "talk back")),
                         ("Speech", ("lapel", "pastor", "speech", "preach")),
                         ("Drums", ("drum", "kick", "snare", "cajon")),
                         ("Guitar", ("guitar", "gtr")),          # before Lead: "Lead Guitar"
