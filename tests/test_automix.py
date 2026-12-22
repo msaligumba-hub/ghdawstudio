@@ -31,9 +31,12 @@ def test_leads_sit_above_backups_and_silence_is_muted(tmp_path):
     assert s.tracks[0].volume_db == 0.0          # planning changes nothing
     automix.apply(s, mix)
     lead, backup, silent, empty = s.tracks
-    lead_out = 20 * np.log10(0.02 / np.sqrt(2)) + lead.volume_db
-    backup_out = 20 * np.log10(0.3 / np.sqrt(2)) + backup.volume_db
-    assert abs(lead_out - -28) < 0.5 and abs(backup_out - -34) < 0.5
+    def heard(t):                                # after effects, then the fader
+        levels = automix._measure(s, t)
+        on = automix._sounding(levels)
+        return automix._rms_db(automix._measure(s, t, t.fx)[on]) + t.volume_db
+
+    assert abs(heard(lead) - -28) < 0.5 and abs(heard(backup) - -34) < 0.5
     assert lead.pan == 0.0 and backup.pan != 0.0
     assert silent.mute and silent.volume_db == 0.0
     assert not empty.mute and empty.volume_db == 0.0
