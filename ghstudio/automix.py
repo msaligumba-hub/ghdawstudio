@@ -32,6 +32,8 @@ def guess_role(name: str) -> str:
     n = name.strip().lower()
     if n in ("main l", "main r", "main lr"):
         return "Mute"                     # the stereo bus: mixing it in would double everything
+    if n.startswith("stereo ") and n.endswith((" l", " r")):
+        return "Keys"
     for role, words in (("Mute", ("talkback",)),
                         ("Speech", ("lapel", "pastor", "speech", "preach")),
                         ("Drums", ("drum", "kick", "snare", "cajon")),
@@ -102,6 +104,8 @@ def plan_mix(session, roles: list[str], progress=None) -> dict:
             pan = SPREAD[role][(seen[role] - 1) % len(SPREAD[role])]
         else:
             pan = FIXED_PAN[role]
+        if t.name.endswith((" L", " R")):        # one side of a stereo pair stays on its side
+            pan = -1.0 if t.name.endswith(" L") else 1.0
         vol = round(min(12.0, max(-60.0, TARGET[role] - level)), 1)
         out[i] = {"mute": False, "volume_db": vol, "pan": pan, "fx": _effects(t, role, level)}
     if not out:
@@ -110,6 +114,8 @@ def plan_mix(session, roles: list[str], progress=None) -> dict:
     # Master: play a copy of the new mix through once and put its peak at PEAK_DB.
     trial = copy.deepcopy(session)
     trial.master_db = 0.0
+    for t in trial.tracks:
+        t.solo = False                       # a soloed track must not set the master on its own
     _write(trial, out)
     peak = 0.0
     tracks = export._tracks_for_mix(trial)
@@ -159,12 +165,20 @@ def undo(session) -> bool:
             before = json.load(f)
     except (OSError, ValueError):
         return False
-    old = {(d["input"], d["name"]): d for d in before["tracks"]}
+    # Match by input, so renaming a track doesn't lose it; the name only settles shared inputs.
+    by_input = {}
+    for d in before["tracks"]:
+        by_input.setdefault(d["input"], []).append(d)
+    found = 0
     for t in session.tracks:
-        d = old.get((t.input_channel, t.name))
+        same = by_input.get(t.input_channel, [])
+        d = next((d for d in same if d["name"] == t.name), same[0] if len(same) == 1 else None)
         if d:
+            found += 1
             t.volume_db, t.pan, t.mute, t.fx = d["volume_db"], d["pan"], d["mute"], d["fx"]
             trackfx.changed(t)
+    if not found:
+        return False
     session.master_db = before["master_db"]
     os.remove(_undo_path(session))
     return True

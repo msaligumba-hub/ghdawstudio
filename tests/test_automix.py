@@ -63,3 +63,21 @@ def test_undo_returns_to_before_the_first_mix(tmp_path):
 def test_nothing_recorded(tmp_path):
     s = make(tmp_path, [("Main 1", None)])
     assert automix.plan_mix(s, ["Lead"]) == {}
+
+
+def test_undo_survives_a_rename(tmp_path):
+    s = make(tmp_path, [("Main 1", 0.02)])
+    s.tracks[0].volume_db = -5.0
+    automix.apply(s, automix.plan_mix(s, ["Lead"]))
+    s.tracks[0].name = "Joy"
+    assert automix.undo(s) and s.tracks[0].volume_db == -5.0
+
+
+def test_stereo_pair_stays_wide_and_solo_does_not_set_the_master(tmp_path):
+    s = make(tmp_path, [("Stereo 1 L", 0.1), ("Stereo 1 R", 0.1), ("Main 1", 0.5)])
+    assert automix.guess_role("Stereo 1 L") == "Keys"
+    roles = ["Keys", "Keys", "Lead"]
+    plain = automix.plan_mix(s, roles)
+    s.tracks[0].solo = True
+    assert automix.plan_mix(s, roles)["master_db"] == plain["master_db"]
+    assert (plain[0]["pan"], plain[1]["pan"]) == (-1.0, 1.0)
