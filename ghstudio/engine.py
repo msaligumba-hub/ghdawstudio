@@ -22,6 +22,7 @@ from .peaks import Peaks, peaks_path
 from .session import Session, Track, db_to_gain
 from . import trackfx
 from . import edit
+from .limiter import Limiter
 
 STOPPED, PLAYING, RECORDING = "stopped", "playing", "recording"
 
@@ -71,6 +72,7 @@ class AudioEngine:
         self._reader_stop = threading.Event()
         self._play_tracks: list[Track] = []
         self._play_mask = np.zeros(0, dtype=np.float32)   # 0 for tracks being recorded
+        self._limiter = Limiter(48000)
         self._end_at = 0
 
         # recording
@@ -392,6 +394,10 @@ class AudioEngine:
                     outdata[:, lo] += data @ gl
                 if ro < outdata.shape[1]:
                     outdata[:, ro] += data @ gr
+                both = [c for c in (lo, ro) if c < outdata.shape[1]]
+                mixed = outdata[:, both]
+                self._limiter.process(mixed)
+                outdata[:, both] = mixed
                 for k, c in enumerate((lo, ro)):
                     if c < outdata.shape[1]:
                         self.out_peaks[k] = max(self.out_peaks[k], float(np.abs(outdata[:, c]).max()))

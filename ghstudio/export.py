@@ -8,6 +8,7 @@ import threading
 import numpy as np
 import soundfile as sf
 
+from .limiter import Limiter
 from .session import Session, Track, db_to_gain
 from . import trackfx
 from . import edit
@@ -100,8 +101,10 @@ def export_mix(session: Session, wav_path: str | None = None, mp3_path: str | No
         enc.set_quality(2)
         mp3 = open(mp3_path, "wb")
     try:
+        limiter = Limiter(session.samplerate)
         for mix in _mix_blocks(session, start, end, tracks, cancel, progress, span):
             mix *= gain
+            limiter.process(mix)
             np.clip(mix, -1.0, 1.0, out=mix)
             if wav is not None:
                 wav.write(mix)
