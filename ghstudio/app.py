@@ -13,9 +13,12 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QKeySequence, QDesktopServices, QShortcut, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QFileDialog, QInputDialog,
                                QMessageBox, QWidget, QToolButton, QSizePolicy, QSlider, QHBoxLayout,
-                               QVBoxLayout, QStackedWidget, QFrame, QPushButton, QButtonGroup, QMenu)
+                               QVBoxLayout, QStackedWidget, QFrame, QPushButton, QButtonGroup, QMenu,
+                               QDialog, QDialogButtonBox, QComboBox, QFormLayout, QScrollArea,
+                               QProgressDialog)
 
 from . import __version__
+from . import automix
 from . import audio_backend as ab
 from .dialogs import SettingsDialog, ExportDialog
 from .engine import AudioEngine, STOPPED, PLAYING, RECORDING
@@ -382,6 +385,11 @@ class MainWindow(QMainWindow):
                                   "Renaming a track later does not change the mixer.")
         self.names_btn.clicked.connect(self.use_mixer_names)
         h.addWidget(self.names_btn)
+        self.automix_btn = QPushButton(" Auto mix")
+        self.automix_btn.setFixedHeight(28)
+        self.automix_btn.setToolTip("Set levels, pan and effects for every recorded track. You can undo it.")
+        self.automix_btn.clicked.connect(self.auto_mix)
+        h.addWidget(self.automix_btn)
         h.addStretch(1)
         hint = QLabel("Click a track to pick it · drag across tracks to select a part · S splits, Delete cuts")
         hint.setObjectName("hint")
@@ -649,6 +657,84 @@ class MainWindow(QMainWindow):
         for t, n in todo:
             t.name = n
         self._tracks_edited()
+
+    def auto_mix(self):
+        """Ask what each recorded track is, then mix by rules (see automix.py)."""
+        if not self._can_edit_tracks():
+            return
+        s = self.session
+        if not automix.recorded(s):
+            QMessageBox.information(self, APP_NAME, "Nothing is recorded in this session yet.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Auto mix")
+        v = QVBoxLayout(dlg)
+        note = QLabel("Check what each track is, then press Mix.\n"
+                      "This replaces their faders, pan, EQ, compressor and reverb.")
+        v.addWidget(note)
+        form = QFormLayout()
+        combos = {}
+        for i, t in enumerate(s.tracks):
+            if t.file and t.length > 0:
+                c = QComboBox()
+                c.addItems(automix.ROLES)
+                c.setCurrentText(automix.guess_role(t.name))
+                form.addRow(t.name, c)
+                combos[i] = c
+        body = QWidget()
+        body.setLayout(form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+        v.addWidget(scroll)
+        box = QDialogButtonBox(QDialogButtonBox.Cancel)
+        box.addButton("Mix", QDialogButtonBox.AcceptRole)
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        undo_btn = box.addButton("Undo auto mix", QDialogButtonBox.ResetRole)
+        undo_btn.setEnabled(automix.can_undo(s))
+        undo_btn.clicked.connect(lambda: dlg.done(2))
+        v.addWidget(box)
+        dlg.resize(380, 560)
+        result = dlg.exec()
+        if result == 2:
+            if automix.undo(s):
+                self._mix_changed("Auto mix undone.")
+            else:
+                QMessageBox.warning(self, APP_NAME, "Couldn't read the saved settings, so nothing changed.")
+            return
+        if result != QDialog.Accepted:
+            return
+        roles = [combos[i].currentText() if i in combos else "Mute" for i in range(len(s.tracks))]
+        bar = QProgressDialog("Listening to the levels and mixing…", "", 0, 100, self)
+        bar.setCancelButton(None)
+        bar.setWindowModality(Qt.ApplicationModal)
+        bar.setMinimumDuration(0)
+
+        def progress(x):
+            bar.setValue(min(99, int(x * 100)))
+            QApplication.processEvents()
+
+        try:
+            progress(0)
+            automix.apply(s, automix.plan_mix(s, roles, progress))
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, f"Auto mix didn't finish, so nothing changed.\n\n{exc}")
+            return
+        finally:
+            bar.close()
+        self._mix_changed("Auto mix done. To go back, press Auto mix, then Undo auto mix.")
+
+    def _mix_changed(self, msg):
+        for dlg in list(self._fx_dialogs.values()):
+            dlg.close()
+        self._fx_dialogs.clear()
+        self.master.blockSignals(True)
+        self.master.setValue(int(round(self.session.master_db * 10)))
+        self.master.blockSignals(False)
+        self.master_label.setText(f"{self.session.master_db:+.1f} dB")
+        self._tracks_edited()
+        self.statusBar().showMessage(msg, 10000)
 
     def _can_edit_tracks(self) -> bool:
         if self.session is None:

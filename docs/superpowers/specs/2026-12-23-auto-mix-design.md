@@ -25,7 +25,7 @@ Pan: leads, drums, bass, speech centred; backups and guitars alternate left and 
 Effects: vocals and speech get low cut and compression (reverb for singers); drums light compression;
 bass compression; guitars low cut and compression; keys low cut and light reverb. VST3 plugins stay.
 Master is set so the mix peaks at -1 dBFS, within the slider's range.
-Undo: the settings from before the last auto mix are kept in the session folder.
+Undo: the settings from before the first auto mix are kept in the session folder.
 
 ## Left to the builder
 Exact targets, effect values, and code layout.
