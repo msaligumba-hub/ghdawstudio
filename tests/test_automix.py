@@ -81,3 +81,38 @@ def test_stereo_pair_stays_wide_and_solo_does_not_set_the_master(tmp_path):
     s.tracks[0].solo = True
     assert automix.plan_mix(s, roles)["master_db"] == plain["master_db"]
     assert (plain[0]["pan"], plain[1]["pan"]) == (-1.0, 1.0)
+
+
+def uneven(tmp_path):
+    """One voice: 40 s at normal level, then 40 s much quieter."""
+    s = make(tmp_path, [("Main 1", 0.02)])
+    t = s.tracks[0]
+    x = np.sin(2 * np.pi * 440 * np.arange(48000 * 80) / 48000) * 0.1
+    x[48000 * 40:] *= 0.3
+    sf.write(s.abspath(t.file), x, 48000, subtype="PCM_24")
+    t.length = len(x)
+    return s
+
+
+def gains(t):
+    from ghstudio import edit
+    return [c.gain_db for c in edit.clips(t)]
+
+
+def test_sections_are_levelled_once_and_undone(tmp_path):
+    s = uneven(tmp_path)
+    automix.apply(s, automix.plan_mix(s, ["Lead"]))
+    first = gains(s.tracks[0])
+    assert first[-1] - first[0] > 6          # the quiet half came up
+    automix.apply(s, automix.plan_mix(s, ["Lead"]))
+    assert gains(s.tracks[0]) == first       # pressing Mix again doesn't stack
+    assert automix.undo(s) and s.tracks[0].edits == []
+
+
+def test_sections_can_be_left_alone_and_hand_edits_survive_undo(tmp_path):
+    s = uneven(tmp_path)
+    automix.apply(s, automix.plan_mix(s, ["Lead"], level_sections=False))
+    assert s.tracks[0].edits == []
+    from ghstudio import edit
+    edit.change_gain(s.tracks[0], -3.0)
+    assert automix.undo(s) and gains(s.tracks[0]) == [-3.0]

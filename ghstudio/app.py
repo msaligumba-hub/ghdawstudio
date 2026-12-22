@@ -14,7 +14,7 @@ from PySide6.QtGui import QKeySequence, QDesktopServices, QShortcut, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QFileDialog, QInputDialog,
                                QMessageBox, QWidget, QToolButton, QSizePolicy, QSlider, QHBoxLayout,
                                QVBoxLayout, QStackedWidget, QFrame, QPushButton, QButtonGroup, QMenu,
-                               QDialog, QDialogButtonBox, QComboBox, QFormLayout, QScrollArea,
+                               QDialog, QDialogButtonBox, QCheckBox, QComboBox, QFormLayout, QScrollArea,
                                QProgressDialog)
 
 from . import __version__
@@ -671,6 +671,7 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(dlg)
         note = QLabel("Check what each track is, then press Mix.\n"
                       "This replaces their faders, pan, EQ, compressor and reverb.")
+        note.setWordWrap(True)
         v.addWidget(note)
         form = QFormLayout()
         combos = {}
@@ -687,6 +688,9 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(body)
         v.addWidget(scroll)
+        sections = QCheckBox("Level each section (raise quiet parts, ease loud ones)")
+        sections.setChecked(True)
+        v.addWidget(sections)
         box = QDialogButtonBox(QDialogButtonBox.Cancel)
         box.addButton("Mix", QDialogButtonBox.AcceptRole)
         box.accepted.connect(dlg.accept)
@@ -717,7 +721,7 @@ class MainWindow(QMainWindow):
 
         try:
             progress(0)
-            automix.apply(s, automix.plan_mix(s, roles, progress))
+            automix.apply(s, automix.plan_mix(s, roles, progress, sections.isChecked()))
         except Exception as exc:
             QMessageBox.warning(self, APP_NAME, f"Auto mix didn't finish, so nothing changed.\n\n{exc}")
             return
@@ -726,6 +730,7 @@ class MainWindow(QMainWindow):
         self._mix_changed("Auto mix done. To go back, press Auto mix, then Undo auto mix.")
 
     def _mix_changed(self, msg):
+        self._undo, self._redo = [], []        # Ctrl+Z history is from before the mix
         for dlg in list(self._fx_dialogs.values()):
             dlg.close()
         self._fx_dialogs.clear()
