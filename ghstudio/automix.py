@@ -18,8 +18,9 @@ UNDO_FILE = "automix-undo.json"
 ROLES = ("Lead", "Backup", "Speech", "Drums", "Bass", "Guitar", "Keys", "Mute")
 
 # Level of each role after its fader, in dBFS, measured while it is sounding.
-TARGET = {"Lead": -28.0, "Speech": -28.0, "Backup": -34.0, "Drums": -33.0,
-          "Bass": -33.0, "Guitar": -37.0, "Keys": -37.0}
+# The distances below the lead follow the church's own Reaper mixes (11-29 and 12-06-2026).
+TARGET = {"Lead": -28.0, "Speech": -28.0, "Backup": -37.0, "Drums": -44.0,
+          "Bass": -39.0, "Guitar": -45.0, "Keys": -39.0}
 HPF = {"Lead": 100.0, "Backup": 120.0, "Speech": 100.0, "Guitar": 100.0, "Keys": 80.0}
 COMP = {"Lead": 3.0, "Backup": 3.0, "Speech": 3.0, "Drums": 2.0, "Bass": 4.0, "Guitar": 2.0}   # ratio
 REVERB = {"Lead": 0.12, "Backup": 0.18, "Keys": 0.10}                                          # mix

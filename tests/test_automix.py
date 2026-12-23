@@ -36,7 +36,7 @@ def test_leads_sit_above_backups_and_silence_is_muted(tmp_path):
         on = automix._sounding(levels)
         return automix._rms_db(automix._measure(s, t, t.fx)[on]) + t.volume_db
 
-    assert abs(heard(lead) - -28) < 0.5 and abs(heard(backup) - -34) < 0.5
+    assert abs(heard(lead) - -28) < 0.5 and abs(heard(backup) - -37) < 0.5
     assert lead.pan == 0.0 and backup.pan != 0.0
     assert silent.mute and silent.volume_db == 0.0
     assert not empty.mute and empty.volume_db == 0.0
