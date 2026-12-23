@@ -65,6 +65,15 @@ def _btn_style(on_color=ACCENT):
             "QToolButton:disabled, QPushButton:disabled { color:#4d555f; border-color:#20262f; }")
 
 
+# Channel processing shown on the CHANNEL page: (section, buttons, (slider, resting position))
+CHANNEL_PROCESSING = (
+    ("Preamp", ("48V", "Polarity"), (("Gain", 50), ("Low cut", 20))),
+    ("Gate", ("On",), (("Threshold", 30), ("Release", 45))),
+    ("EQ", ("On",), (("Low", 50), ("Low-mid", 50), ("High-mid", 50), ("High", 50))),
+    ("Compressor", ("On",), (("Threshold", 60), ("Ratio", 30), ("Attack", 25), ("Release", 45))),
+)
+
+
 def _section(title: str) -> QLabel:
     lab = QLabel(title.upper())
     lab.setObjectName("section")
@@ -1307,22 +1316,49 @@ class MixerPage(QWidget):
         mid.addStretch(1)
         cols.addWidget(mw, 2)
 
-        # right: what has to be done on the desk
+        # right: the channel's processing. Drawn but switched off until GH Studio can talk to it
         rw = _card()
         right = QVBoxLayout(rw)
         right.setContentsMargins(14, 10, 14, 12)
-        right.addWidget(_section("Set on the mixer"))
-        for name in ["Gain", "48V", "Polarity", "HPF", "Gate", "PEQ", "Compressor"]:
-            b = QPushButton(name)
-            b.setEnabled(False)
-            b.setMinimumHeight(34)
-            b.setStyleSheet(_btn_style())
-            right.addWidget(b)
-        right.addWidget(_hint("Allen & Heath's remote control protocol doesn't include these, so set them on the "
-                              "CQ or in the CQ app."))
+        right.setSpacing(5)
+        for title, buttons, sliders in CHANNEL_PROCESSING:
+            head = QHBoxLayout()
+            head.addWidget(_section(title))
+            head.addStretch(1)
+            for name in buttons:
+                btn = QPushButton(name)
+                btn.setEnabled(False)
+                btn.setStyleSheet(_btn_style())
+                head.addWidget(btn)
+            right.addLayout(head)
+            for name, pos in sliders:
+                row = QHBoxLayout()
+                lab = QLabel(name)
+                lab.setFixedWidth(92)
+                lab.setObjectName("hint")
+                bar = QSlider(Qt.Horizontal)
+                bar.setRange(0, 100)
+                bar.setValue(pos)
+                bar.setEnabled(False)
+                bar.setStyleSheet(f"QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{theme.BORDER_2}; }}"
+                                  f"QSlider::sub-page:horizontal {{ background:{theme.BORDER_2}; }}"
+                                  "QSlider::handle:horizontal { width:10px; margin:-3px 0; border-radius:5px; background:#3d444d; }")
+                val = QLabel("--")
+                val.setFixedWidth(28)
+                val.setObjectName("hint")
+                row.addWidget(lab)
+                row.addWidget(bar, 1)
+                row.addWidget(val)
+                right.addLayout(row)
+        right.addWidget(_hint("Not working yet. Set these on the CQ or in CQ-MixPad for now."))
         right.addStretch(1)
-        rw.setFixedWidth(220)
-        cols.addWidget(rw)
+        rs = QScrollArea()
+        rs.setWidget(rw)
+        rs.setWidgetResizable(True)
+        rs.setFrameShape(QFrame.NoFrame)
+        rs.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rs.setFixedWidth(340)
+        cols.addWidget(rs)
         lay.addLayout(cols, 1)
         return w
 
