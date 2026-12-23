@@ -33,7 +33,7 @@ jobs:
         run: |
           $v = (Select-String -Path ghstudio/__init__.py -Pattern '__version__ = "(.*)"').Matches[0].Groups[1].Value
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match __version__ $v in ghstudio/__init__.py" }
-      - run: python -m PyInstaller --noconfirm --windowed --name "GH Studio" --icon ghstudio/assets/icon.ico --add-data "ghstudio/assets;ghstudio/assets" --collect-all _sounddevice_data --collect-all _soundfile_data --collect-all rtmidi --collect-all pedalboard main.py
+      - run: python -m PyInstaller --noconfirm --windowed --name "GH Studio" --icon ghstudio/assets/icon.ico --add-data "ghstudio/assets;ghstudio/assets" --collect-all _sounddevice_data --collect-all _soundfile_data --collect-all rtmidi --collect-all pedalboard --collect-all matchering --collect-all resampy main.py
       - name: Check the shortcut script works on Windows
         shell: pwsh
         run: |

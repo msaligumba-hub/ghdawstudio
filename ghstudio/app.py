@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QObject, Signal
 from PySide6.QtCore import QSize
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QFileDialog, Q
 
 from . import __version__
 from . import automix
+from . import reference
 from . import reaper
 from . import audio_backend as ab
 from .dialogs import SettingsDialog, ExportDialog
@@ -238,6 +240,7 @@ class MainWindow(QMainWindow):
         m.addAction("Open this session's folder", self.open_folder)
         m.addSeparator()
         m.addAction("Export mix or stems…", self.export, QKeySequence("Ctrl+E"))
+        m.addAction("Export matched to a reference song…", self.export_matched)
         m.addAction("Audio and recording settings…", self.open_settings)
         m.addSeparator()
         m.addAction("Check for updates", lambda: self.check_updates(manual=True))
@@ -1159,6 +1162,50 @@ class MainWindow(QMainWindow):
                                         QMessageBox.Open | QMessageBox.Ok)
             if r == QMessageBox.Open:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def export_matched(self):
+        """Export the mix with the loudness, tone and width of a song the user picks."""
+        s = self.session
+        if s is None or self.engine.state == RECORDING:
+            return
+        if s.length == 0:
+            QMessageBox.information(self, APP_NAME, "Record something first.")
+            return
+        qs = QSettings()
+        ref, _ = QFileDialog.getOpenFileName(self, "Pick the song to sound like", qs.value("reference_song", "") or "",
+                                             "Songs (*.mp3 *.wav *.flac *.ogg)")
+        if not ref:
+            return
+        qs.setValue("reference_song", ref)
+        self._save()
+        out = os.path.join(s.folder, "Exports", f"{os.path.basename(s.folder)} matched")
+        result = {}
+
+        def work():
+            try:
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                result["files"] = reference.match(s, ref, out)
+            except Exception as exc:
+                result["error"] = str(exc) or type(exc).__name__
+
+        bar = QProgressDialog("Matching your mix to the song. A full service takes a few minutes…", "", 0, 0, self)
+        bar.setCancelButton(None)
+        bar.setWindowModality(Qt.ApplicationModal)
+        bar.setMinimumDuration(0)
+        bar.show()
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        while thread.is_alive():
+            QApplication.processEvents()
+            thread.join(0.03)
+        bar.close()
+        if "error" in result:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't match to that song.\n\n{result['error']}")
+            return
+        r = QMessageBox.information(self, APP_NAME, f"Saved WAV and MP3 to:\n{os.path.dirname(out)}",
+                                    QMessageBox.Open | QMessageBox.Ok)
+        if r == QMessageBox.Open:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(out)))
 
     # ------------------------------------------------------------ timer
     def _tick(self):
