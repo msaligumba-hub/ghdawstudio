@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 
 from . import __version__
@@ -69,8 +70,34 @@ def fetch_latest(timeout: float = 10.0) -> Release | None:
     except urllib.error.HTTPError as e:
         if e.code == 404:          # no releases yet
             return None
+        if e.code in (403, 429):   # GitHub allows 60 of these an hour per internet connection
+            return latest_from_page(timeout)
         raise
     return pick_release(data)
+
+
+def latest_from_page(timeout: float = 10.0) -> Release | None:
+    """The same answer from the ordinary release page, which that limit doesn't cover.
+    No release notes this way."""
+    def open_url(url, method="GET"):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method=method)
+        return urllib.request.urlopen(req, timeout=timeout)
+
+    with open_url(RELEASES_PAGE + "/latest", "HEAD") as r:     # redirects to .../releases/tag/vX.Y.Z
+        page = r.geturl()
+    tag = page.partition("/releases/tag/")[2]
+    if not tag:
+        return None
+    asset = f"{RELEASES_PAGE}/download/{tag}/{ASSET_NAME}"
+    try:
+        with open_url(asset, "HEAD"):
+            pass
+    except urllib.error.HTTPError as e:
+        if e.code == 404:          # no zip attached
+            return None
+        raise
+    return Release({"tag_name": tag, "html_url": page,
+                    "assets": [{"name": ASSET_NAME, "browser_download_url": asset}]})
 
 
 def pick_release(data) -> Release | None:
