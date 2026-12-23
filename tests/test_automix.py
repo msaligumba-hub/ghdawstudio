@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 import soundfile as sf
 
@@ -119,3 +121,27 @@ def test_sections_can_be_left_alone_and_hand_edits_survive_undo(tmp_path):
     from ghstudio import edit
     edit.change_gain(s.tracks[0], -3.0)
     assert automix.undo(s) and gains(s.tracks[0]) == [-3.0]
+
+
+def test_lead_guitar_comes_up_only_while_nobody_sings(tmp_path):
+    from ghstudio import edit
+    s = make(tmp_path, [("Main 1", 0.1), ("Lead Guitar", 0.1), ("Rythm Guitar", 0.1)])
+    x = np.sin(2 * np.pi * 440 * np.arange(48000 * 24) / 48000) * 0.1
+    for t in s.tracks:
+        y = x.copy()
+        if t.name == "Main 1":
+            y[48000 * 8:48000 * 16] = 0.0       # instrumental in the middle
+        sf.write(s.abspath(t.file), y, 48000, subtype="PCM_24")
+        t.length = len(y)
+
+    def gain_at(mix, i, sec):
+        t = copy.deepcopy(s.tracks[i])
+        t.edits = mix[i]["edits"]
+        return next(c.gain_db for c in edit.clips(t) if c.start <= sec * 48000 < c.end)
+
+    roles = ["Lead", "Guitar", "Guitar"]
+    mix = automix.plan_mix(s, roles, level_sections=False)
+    assert gain_at(mix, 1, 12) == 4.0 and gain_at(mix, 1, 8.2) == 2.0
+    assert gain_at(mix, 1, 4) == 0.0 and gain_at(mix, 1, 20) == 0.0
+    assert gain_at(mix, 2, 12) == 0.0
+    assert automix.plan_mix(s, roles, level_sections=False, solos=False)[1]["edits"] == []

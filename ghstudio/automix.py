@@ -30,6 +30,8 @@ PEAK_DB = -1.0
 VOICES = ("Lead", "Backup", "Speech")
 WIN_S = 0.4             # measuring window
 SEG = 25                # windows per section (10 s)
+SOLO_DB = 4.0           # lift for the lead guitar while nobody sings or speaks
+SOLO_WIN = 10           # shortest such stretch, in windows (4 s)
 
 
 def guess_role(name: str) -> str:
@@ -122,6 +124,32 @@ def _level_sections(track, role: str, levels: np.ndarray, on: np.ndarray, sample
         i = j + 1
 
 
+def _singing(session, roles: list[str]) -> np.ndarray:
+    """Which windows of the timeline have anyone singing or speaking."""
+    heard = np.zeros(0, bool)
+    for role, t in zip(roles, session.tracks):
+        if role in VOICES and t.file and t.length > 0:
+            on = _sounding(_measure(session, t))
+            if on is not None:
+                n = max(len(heard), len(on))
+                heard = np.pad(heard, (0, n - len(heard))) | np.pad(on, (0, n - len(on)))
+    return heard
+
+
+def _lift_solos(track, on: np.ndarray, singing: np.ndarray, samplerate: int) -> None:
+    """Raise the stretches where this track plays and nobody sings (intro, instrumental, ending),
+    half the lift on the first and last window so it doesn't jump."""
+    if not singing.any():                # no voices to go by: the whole song would count
+        return
+    block = int(samplerate * WIN_S)
+    free = ~np.pad(singing[:len(on)], (0, max(0, len(on) - len(singing))))
+    edges = np.flatnonzero(np.diff(np.r_[False, free, False].astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2]):
+        if b - a >= SOLO_WIN and on[a:b].mean() >= 0.5:
+            edit.change_gain(track, SOLO_DB / 2, int(a) * block, min(int(b) * block, track.end))
+            edit.change_gain(track, SOLO_DB / 2, int(a + 1) * block, min(int(b - 1) * block, track.end))
+
+
 def _tone(session, track, levels: np.ndarray, on: np.ndarray) -> dict:
     """How this voice's sound is spread, from its loudest moments."""
     block = int(session.samplerate * WIN_S)
@@ -183,12 +211,14 @@ def _match(rows: list, track) -> dict | None:
     return next((d for d in same if d["name"] == track.name), same[0] if len(same) == 1 else None)
 
 
-def plan_mix(session, roles: list[str], progress=None, level_sections: bool = True) -> dict:
+def plan_mix(session, roles: list[str], progress=None, level_sections: bool = True,
+             solos: bool = True) -> dict:
     """What auto mix would set: {track index: settings, "master_db": dB}. Changes nothing.
     `roles` has one entry per session track. `progress` is called with 0..1."""
     todo = [(i, t) for i, t in enumerate(session.tracks) if t.file and t.length > 0]
     saved = _saved(session)
     out, seen = {}, {}
+    singing = _singing(session, roles) if solos else None
     for k, (i, original) in enumerate(todo):
         if progress:
             progress(0.7 * k / len(todo))
@@ -219,6 +249,8 @@ def plan_mix(session, roles: list[str], progress=None, level_sections: bool = Tr
         if level_sections and need > 12:         # past the fader's range: add the rest on the timeline
             edit.change_gain(t, need - 12)
             fx["comp"]["threshold"] = min(0.0, fx["comp"]["threshold"] + need - 12)
+        if solos and role == "Guitar" and "lead" in t.name.lower():   # last, so it isn't levelled away
+            _lift_solos(t, on, singing, session.samplerate)
         out[i] = {"mute": False, "volume_db": round(min(12.0, max(-60.0, need)), 1), "pan": pan,
                   "fx": fx, "edits": t.edits}
     if not out:

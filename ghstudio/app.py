@@ -717,6 +717,9 @@ class MainWindow(QMainWindow):
         sections = QCheckBox("Level each section (raise quiet parts, ease loud ones)")
         sections.setChecked(True)
         v.addWidget(sections)
+        solos = QCheckBox("Bring up guitar solos (Lead Guitar, while nobody sings)")
+        solos.setChecked(True)
+        v.addWidget(solos)
         box = QDialogButtonBox(QDialogButtonBox.Cancel)
         box.addButton("Mix", QDialogButtonBox.AcceptRole)
         box.accepted.connect(dlg.accept)
@@ -747,7 +750,7 @@ class MainWindow(QMainWindow):
 
         try:
             progress(0)
-            automix.apply(s, automix.plan_mix(s, roles, progress, sections.isChecked()))
+            automix.apply(s, automix.plan_mix(s, roles, progress, sections.isChecked(), solos.isChecked()))
         except Exception as exc:
             QMessageBox.warning(self, APP_NAME, f"Auto mix didn't finish, so nothing changed.\n\n{exc}")
             return
