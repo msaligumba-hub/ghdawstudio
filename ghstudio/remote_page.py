@@ -195,6 +195,64 @@ footer button { background:var(--s1); border:1px solid var(--b2); color:var(--t2
   .grid { display:grid; grid-template-columns:1fr 1fr; column-gap:8px; }
   .qm { max-width:600px; }
 }
+.vf, #pager { display:none; }
+.strip .meter i { width:var(--lv, 0); }
+/* ---------- iPad and larger, held sideways: a desk with upright faders, everything on one screen */
+@media (min-width:1000px) and (min-height:600px) {
+  #app:not(.hidden) { display:flex; flex-direction:column; height:100vh; height:calc(100dvh - env(safe-area-inset-bottom)); }
+  header { position:static; display:flex; flex-wrap:wrap; column-gap:8px; row-gap:8px; padding:calc(4px + env(safe-area-inset-top)) 8px 8px; }
+  header > *, main, footer { max-width:none; margin-left:0; margin-right:0; }
+  .top { width:100%; }
+  .deck { flex:1; margin-top:0; } .transport { grid-template-columns:repeat(4, 72px); }
+  .tray { width:360px; margin-top:0; } .tray button { height:auto; font-size:16px; }
+  main { flex:1; min-height:0; display:flex; flex-direction:column; padding:8px 8px 0; }
+  #mix-note:not(.warn) { display:none; }
+  #inputs, #outputs, #tracks { flex:1; min-height:0; }
+  #inputs { display:grid; grid-template-columns:300px minmax(0,1fr) 76px 76px; grid-template-rows:auto minmax(0,1fr) 56px; gap:8px 6px; }
+  #mixes { grid-area:1 / 1 / 2 / -1; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); grid-template-columns:none; gap:4px; margin:0; }
+  .mx { height:48px; padding:0 4px; gap:4px; flex-direction:column; justify-content:center; font-size:13px; }
+  .mx i { display:none; } .mx small { line-height:1; }
+  #ins-a, #ins-b { grid-area:2 / 1 / 3 / 4; }
+  #inputs.p2 #ins-a, #inputs:not(.p2) #ins-b { display:none; }
+  #sel-master { grid-area:2 / 4; display:flex; min-height:0; }
+  #pager { display:flex; grid-area:3 / 1; gap:4px; padding:4px; background:var(--inset); border:1px solid var(--b); border-radius:12px; }
+  #pager button { flex:1; border:0; border-radius:8px; background:transparent; color:var(--m); font-weight:500; }
+  #pager button.on { background:var(--s2); color:var(--t); box-shadow:inset 0 0 0 1px var(--b2); }
+  .qm { grid-area:3 / 2; max-width:none; margin:0; }
+  #inputs .sec { margin:0; } #inputs .sec .cap, #sec-in, #sec-ret { display:none; }
+  #sec-out { grid-area:3 / 3; } #sec-qm { grid-area:3 / 4; }
+  #inputs .sec .link { width:100%; height:56px; border-radius:12px; background:var(--s1); border:1px solid var(--b); }
+  #outputs:not(.hidden), #tracks:not(.hidden) { display:flex; flex-direction:column; }
+  #tracks:not(.hidden) { display:grid; grid-template-columns:1fr 1fr; align-content:start; column-gap:8px; overflow:auto; }
+  #tracks .note { grid-column:1 / -1; }
+  .grid { display:flex; gap:3px; min-width:0; min-height:0; } #outs { flex:1; }
+  .strip { display:flex; flex-direction:column; flex:1 1 0; min-width:0; max-width:96px; min-height:0; margin:0;
+    border-radius:8px; border-top:3px solid var(--c); }
+  #sel-master .strip { max-width:none; background:var(--s2); }
+  .sh { flex-direction:column; justify-content:flex-start; gap:2px; height:auto; padding:4px 2px; border:0; }
+  .sh::before { display:none; }
+  .badge { background:none; border:0; height:14px; color:var(--m); }
+  .sh .nm { flex:none; width:100%; height:30px; overflow:hidden; text-align:center; font-size:12px; line-height:15px;
+    white-space:normal; overflow-wrap:anywhere; }
+  .sh .nm small { display:block; margin:0; }
+  .ro { min-width:0; width:100%; text-align:center; font-size:12px; padding:3px 0; } .ro .u { display:none; }
+  .sb { flex:1; min-height:0; flex-direction:column; gap:6px; padding:0 2px 4px; }
+  .fz { flex:1; min-height:0; width:100%; position:relative; display:flex; justify-content:center; gap:4px; padding:4px 0;
+    touch-action:none; -webkit-user-select:none; user-select:none; }
+  .fz input[type=range] { position:absolute; opacity:0; pointer-events:none; width:1px; height:1px; }
+  .fz:focus-within { outline:2px solid var(--acc2); border-radius:8px; }
+  .vf { display:block; order:2; position:relative; width:40px; }
+  .vf::before, .vf s { content:""; position:absolute; left:17px; width:6px; border-radius:3px; }
+  .vf::before { top:0; bottom:0; background:var(--b2); }
+  .vf s { bottom:0; height:var(--p, 75%); background:var(--c); }
+  .vf em { position:absolute; left:0; width:40px; height:44px; bottom:calc((100% - 44px) * var(--n, .75)); border-radius:8px;
+    border:1px solid #0a0b0d; box-shadow:0 1px 3px rgba(0,0,0,.5); background:linear-gradient(#dfe2e6 46%, #333 46% 54%, #dfe2e6 54%); }
+  .strip .meter { order:1; width:6px; height:auto; margin:0; display:flex; align-items:flex-end; border-radius:3px; }
+  .strip .meter i { width:100%; height:var(--lv, 0); transition:height .1s linear;
+    background:linear-gradient(0deg, #3d9a58 0 70%, #d4a24a 84%, #d9534f 97%) bottom / 100% var(--h, 300px) no-repeat; }
+  .mute { width:100%; height:52px; font-size:11px; padding:0; }
+  footer { padding:2px 8px 4px; } footer button { padding:4px 16px; }
+}
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
 </style>
 </head>
@@ -239,15 +297,16 @@ footer button { background:var(--s1); border:1px solid var(--b2); color:var(--t2
   <main>
     <div class="note" id="mix-note"></div>
     <div id="inputs">
-      <div class="sec"><span class="cap">Sends to</span><button class="link" id="name-outs">Names</button></div>
+      <div class="sec" id="sec-out"><span class="cap">Sends to</span><button class="link" id="name-outs">Names</button></div>
       <div class="mixes" id="mixes"></div>
-      <div class="sec"><span class="cap">Quick mute</span><button class="link" id="edit-qm">Edit</button></div>
+      <div class="sec" id="sec-qm"><span class="cap">Quick mute</span><button class="link" id="edit-qm">Edit</button></div>
       <div class="qm" id="qm"></div>
       <div id="sel-master"></div>
-      <div class="sec"><span class="cap">Inputs 1–16</span></div>
+      <div class="sec" id="sec-in"><span class="cap">Inputs 1–16</span></div>
       <div class="grid" id="ins-a"></div>
-      <div class="sec"><span class="cap">ST · USB · BT · FX returns</span></div>
+      <div class="sec" id="sec-ret"><span class="cap">ST · USB · BT · FX returns</span></div>
       <div class="grid" id="ins-b"></div>
+      <div id="pager"><button id="pg1" class="on">Inputs 1–16</button><button id="pg2">ST · USB · BT · FX</button></div>
     </div>
     <div id="outputs" class="hidden">
       <div class="sec"><span class="cap">Output faders</span><button class="link" id="name-outs2">Names</button></div>
@@ -386,7 +445,7 @@ function strip(box, id, c, db, badge, target, master, hide){
   if(!el){
     el = document.createElement("div"); el.id = "st-"+id; el.className = "strip" + (master?" master":"");
     el.innerHTML = `<div class="sh"><span class="badge"></span><span class="nm"></span><span class="ro"></span></div>
-      <div class="sb"><div class="fz"><input type="range" min="0" max="1000" step="1" aria-label="Level"><div class="meter"><i></i></div></div>
+      <div class="sb"><div class="fz"><input type="range" min="0" max="1000" step="1" aria-label="Level"><div class="vf"><s></s><em></em></div><div class="meter"><i></i></div></div>
       <button class="mute">MUTE</button></div>`;
     const rng = el.querySelector("input");
     const tgt = () => ({ch: el._t.ch, mix: el._t.mix || mix});
@@ -394,6 +453,7 @@ function strip(box, id, c, db, badge, target, master, hide){
     const end = ()=>{ if(!dragging[id]) return; dragging[id]=false; sendFader(id, tgt(), +rng.value, true); };
     rng.addEventListener("pointerup", end); rng.addEventListener("pointercancel", end); rng.addEventListener("change", end);
     rng.addEventListener("input", ()=>{ look(el, +rng.value); sendFader(id, tgt(), +rng.value, false); });
+    upright(el.querySelector(".fz"), rng, id);
     el.querySelector(".mute").onclick = ()=>{ const on = !el.classList.contains("muted");
       el.classList.toggle("muted", on); const b = el.querySelector(".mute"); b.classList.toggle("on", on);
       b.textContent = on ? "MUTED" : "MUTE"; lastSend["m"+id] = Date.now();
@@ -414,10 +474,25 @@ function strip(box, id, c, db, badge, target, master, hide){
   if(canMute && !(lastSend["m"+id] && Date.now()-lastSend["m"+id] < 600)){
     el.classList.toggle("muted", !!c.mute); mb.classList.toggle("on", !!c.mute); mb.textContent = c.mute ? "MUTED" : "MUTE"; }
   const mt = el.querySelector(".meter"); mt.classList.toggle("hidden", c.level===null || c.level===undefined);
-  mt.firstChild.style.width = meterW(c.level)+"%"; mt.style.setProperty("--w", mt.clientWidth+"px");
+  mt.style.setProperty("--lv", meterW(c.level)+"%"); mt.style.setProperty("--w", mt.clientWidth+"px"); mt.style.setProperty("--h", mt.clientHeight+"px");
   const off = !S.mixer.connected; rng.disabled = off; mb.disabled = off;
 }
-function look(el, pos){ el.querySelector("input").style.setProperty("--p", (pos/10)+"%"); el.querySelector(".ro").textContent = fmtDb(posToDb(pos)); }
+function look(el, pos){ el.style.setProperty("--p", (pos/10)+"%"); el.style.setProperty("--n", pos/1000);
+  el.querySelector(".ro").innerHTML = fmtDb(posToDb(pos)).replace(" dB", '<span class="u"> dB</span>'); }
+// Upright faders (iPad). The drag moves the level from where it is, so a tap never jumps a live fader.
+const wide = matchMedia("(min-width:1000px) and (min-height:600px)");
+function upright(fz, rng, id){
+  let g = null;
+  fz.addEventListener("pointerdown", e => { if(!wide.matches || rng.disabled || g) return;
+    g = {p:e.pointerId, y:e.clientY, v:+rng.value, moved:false}; dragging[id] = true; fz.setPointerCapture(e.pointerId); });
+  fz.addEventListener("pointermove", e => { if(!g || e.pointerId!==g.p) return;
+    const dy = g.y - e.clientY; if(!g.moved && Math.abs(dy) < 4) return; g.moved = true;
+    rng.value = Math.round(Math.max(0, Math.min(1000, g.v + dy / Math.max(1, fz.clientHeight-52) * 1000)));
+    rng.dispatchEvent(new Event("input")); });
+  const up = e => { if(!g || e.pointerId!==g.p) return; const moved = g.moved; g = null;
+    if(moved) rng.dispatchEvent(new Event("change")); else dragging[id] = false; };
+  fz.addEventListener("pointerup", up); fz.addEventListener("pointercancel", up);
+}
 function sendFader(id, t, pos, final){
   const now = Date.now(), l = lastSend[id];
   if(!final && l && now-l.t < 40) return;
@@ -489,6 +564,8 @@ const TABS = ["inputs","outputs","tracks"];
 TABS.forEach(t => $("t-"+t).onclick = ()=>setTab(t));
 function setTab(t){ TABS.forEach(x=>{ $("t-"+x).classList.toggle("on", x===t); $(x).classList.toggle("hidden", x!==t); });
   $("mix-note").classList.toggle("hidden", t==="tracks"); window.scrollTo(0,0); }
+function setPage(two){ $("inputs").classList.toggle("p2", two); $("pg1").classList.toggle("on", !two); $("pg2").classList.toggle("on", two); }
+$("pg1").onclick = ()=>setPage(false); $("pg2").onclick = ()=>setPage(true);
 $("edit-qm").onclick = ()=>S && editMutes(1);
 $("name-outs").onclick = $("name-outs2").onclick = ()=>S && nameOutputs();
 $("lock").onclick = async ()=>{ try{ if(!DEMO) await api("logout", {}); }catch(e){} localStorage.removeItem("ghs-token"); token=""; clearTimeout(pollT); showLogin(); };
